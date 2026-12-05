@@ -92,7 +92,7 @@ public class CreatorPrototypePlayer : MonoBehaviour {
  class CharacterResources { public AssetBundle body,hair,face; public Vector3[] original; public int vertexCount; public Dictionary<string,FaceShape> shapes=new Dictionary<string,FaceShape>(); }
  readonly Dictionary<string,CharacterResources> roster = new Dictionary<string,CharacterResources>();
  readonly HashSet<string> rosterCodes = new HashSet<string>(); string bundleRoot, rosterFaceDir, decalDataDir, roundEyesDir, faceBoneDir, headEffectDir, eyeMaterialDir; Material mainOriginalEye;
- static readonly HashSet<string> allowedCharacters = new HashSet<string>("hski fktn amao kllj kcna ssmk shro hrnm hume jsna hmsz atbm nasr krnh".Split(' '));
+ static readonly HashSet<string> allowedCharacters = new HashSet<string>("hski fktn amao kllj kcna ssmk shro hrnm hume jsna hmsz atbm nasr krnh hkne trda trvi trvo".Split(' '));
  readonly Dictionary<string,GameObject> copies = new Dictionary<string,GameObject>();
  readonly Dictionary<string,Vector3> copyBaseScales = new Dictionary<string,Vector3>(); Vector3 mainBaseScale=Vector3.one;
  readonly Dictionary<string,string> copyCharacters = new Dictionary<string,string>();
@@ -327,11 +327,22 @@ w.result=JsonUtility.ToJson(new Reply{id=c.id,ok=true,gpuOutput=gpuVideoExport.O
   foreach(var pair in classroomChairs){var item=pair.Value;var change=requestedSceneProps.FirstOrDefault(x=>x.id==pair.Key);item.transform.SetPositionAndRotation(change==null?item.position:Vec(change.position),change==null?item.rotation:Quaternion.Euler(Vec(change.rotation)));item.transform.localScale=Vector3.Scale(item.scale,change==null?Vector3.one:ScaleOrOne(change.scale));foreach(var r in item.transform.GetComponentsInChildren<Renderer>(true))r.forceRenderingOff=!arrangementSceneVisible||!string.IsNullOrEmpty(backgroundId)||(change!=null&&!change.visible)||(sceneOriginalVisibility.TryGetValue(r,out var original)&&original);}
  }
  void SetActorVisible(GameObject actor,bool visible) { foreach(var r in actor.GetComponentsInChildren<Renderer>(true))r.forceRenderingOff=!visible; }
+ // Default body bundle for a roster character. Most characters ship the casual (casl)
+ // outfit numbering 0002 as their default; nasr/krnh default to casl-0000. hkne has no
+ // casual body in the game data at all, so its school uniform (schl-0000) stands in.
+ // The three trainers (trda/trvi/trvo) only ship training outfits, and among those
+ // trng-0000 sorts first, so it is their default.
+ static string DefaultBodyFor(string code) {
+  if(code=="hkne")return "mdl_chr_hkne-schl-0000_body";
+  if(code=="nasr"||code=="krnh")return $"mdl_chr_{code}-casl-0000_body";
+  if(code=="trda"||code=="trvi"||code=="trvo")return $"mdl_chr_{code}-trng-0000_body";
+  return $"mdl_chr_{code}-casl-0002_body";
+ }
  CharacterResources GetCharacter(string code) {
   if(roster.TryGetValue(code,out var found))return found;
   if(!allowedCharacters.Contains(code)||!rosterCodes.Contains(code)||string.IsNullOrEmpty(rosterFaceDir))throw new Exception("Local character unavailable: "+code);
-  var r=new CharacterResources();var outfit=(code=="nasr"||code=="krnh")?"0000":"0002";
-  r.body=Load(bundleRoot,$"mdl_chr_{code}-casl-{outfit}_body");r.hair=Load(bundleRoot,$"mdl_chr_{code}-base-0000_hair");r.face=Load(bundleRoot,code+"-face-exposed");
+  var r=new CharacterResources();var defaultBody=DefaultBodyFor(code);
+  r.body=Load(bundleRoot,defaultBody);r.hair=Load(bundleRoot,$"mdl_chr_{code}-base-0000_hair");r.face=Load(bundleRoot,code+"-face-exposed");
   var mesh=r.face.LoadAsset<Mesh>("_CombinedFaceMesh");if(!mesh)throw new Exception("Face mesh missing: "+code);r.original=mesh.vertices;
   var data=JsonUtility.FromJson<FaceData>(File.ReadAllText(Path.Combine(rosterFaceDir,$"mdl_chr_{code}-base-0000_face.json")));r.vertexCount=data?.vertexCount??0;
   if(data==null||data.source!=$"mdl_chr_{code}-base-0000_face"||r.vertexCount!=mesh.vertexCount||data.shapes==null)throw new Exception("Face metadata mismatch: "+code);
@@ -343,7 +354,7 @@ w.result=JsonUtility.ToJson(new Reply{id=c.id,ok=true,gpuOutput=gpuVideoExport.O
   try {
    if(costume!=null)foreach(var dependency in costume.dependencies)Load(costumeRoot,dependency);
    var sourceBody=costume!=null?Load(costumeRoot,costume.name):code=="ttmr"?Load(bundleRoot,"mdl_chr_ttmr-casl-0002_body"):r.body;var sourceHair=code=="ttmr"?Load(bundleRoot,"mdl_chr_ttmr-base-0000_hair"):r.hair;var sourceFace=code=="ttmr"?Load(bundleRoot,"ttmr-face-exposed"):r.face;
-   actor=Instance(sourceBody);var skin=actor.GetComponentsInChildren<SkinnedMeshRenderer>(true).First(x=>x.name=="Geo_Body");Restore(skin);var outfitSolver=AttachCopyPhysics(actor,costume!=null?costume.name:$"mdl_chr_{code}-casl-{((code=="nasr"||code=="krnh")?"0000":"0002")}_body");var head=actor.GetComponentsInChildren<Transform>(true).First(x=>x.name=="Head");var hair=Instance(sourceHair);hair.transform.SetParent(head,false);var hairSolver=hairSwingDir==null?null:AttachCopyPhysics(hair,$"mdl_chr_{code}-base-0000_hair",hairSwingDir);var face=Instance(sourceFace);face.transform.SetParent(head,false);var renderer=face.GetComponentInChildren<MeshRenderer>(true);var mesh=sourceFace.LoadAsset<Mesh>("_CombinedFaceMesh");if(!renderer||!mesh)throw new Exception("Face missing: "+code);var go=new GameObject("face");go.transform.SetParent(actor.transform,false);go.AddComponent<MeshFilter>().sharedMesh=mesh;go.AddComponent<MeshRenderer>().sharedMaterials=renderer.sharedMaterials;go.transform.SetParent(head,true);renderer.enabled=false;
+   actor=Instance(sourceBody);var skin=actor.GetComponentsInChildren<SkinnedMeshRenderer>(true).First(x=>x.name=="Geo_Body");Restore(skin);var outfitSolver=AttachCopyPhysics(actor,costume!=null?costume.name:sourceBody.name);var head=actor.GetComponentsInChildren<Transform>(true).First(x=>x.name=="Head");var hair=Instance(sourceHair);hair.transform.SetParent(head,false);var hairSolver=hairSwingDir==null?null:AttachCopyPhysics(hair,$"mdl_chr_{code}-base-0000_hair",hairSwingDir);var face=Instance(sourceFace);face.transform.SetParent(head,false);var renderer=face.GetComponentInChildren<MeshRenderer>(true);var mesh=sourceFace.LoadAsset<Mesh>("_CombinedFaceMesh");if(!renderer||!mesh)throw new Exception("Face missing: "+code);var go=new GameObject("face");go.transform.SetParent(actor.transform,false);go.AddComponent<MeshFilter>().sharedMesh=mesh;go.AddComponent<MeshRenderer>().sharedMaterials=renderer.sharedMaterials;go.transform.SetParent(head,true);renderer.enabled=false;
    BindContacts(outfitSolver,hairSolver,face,go.GetComponent<MeshFilter>(),code);
    ActorHairShadow.Bind(hair,go.GetComponent<MeshRenderer>());
    foreach(var part in actor.GetComponentsInChildren<Renderer>(true))if(part.enabled){if(part is SkinnedMeshRenderer sm)sm.updateWhenOffscreen=true;foreach(var mat in part.sharedMaterials)if(mat){if(!mat.shader||!mat.shader.isSupported)throw new Exception("Unsupported material shader: "+mat.name);}}

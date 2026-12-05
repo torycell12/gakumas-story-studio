@@ -3,7 +3,10 @@ The view consists of hard links inside that catalog; game files are never linked
 """
 import argparse,json,os,re,shutil
 from pathlib import Path
-CODES='ttmr hski fktn amao kllj kcna ssmk shro hrnm hume jsna hmsz atbm nasr krnh'.split()
+CODES='ttmr hski fktn amao kllj kcna ssmk shro hrnm hume jsna hmsz atbm nasr krnh hkne trda trvi trvo'.split()
+# Default outfit per character. hkne (Kanae) has no casl body in the game data, so its
+# uniform serves as the default body. The trainers (trda/trvi/trvo) only ship training outfits.
+OUTFITS={'nasr':'casl-0000','krnh':'casl-0000','hkne':'schl-0000','trda':'trng-0000','trvi':'trng-0000','trvo':'trng-0000'}
 SCENES='trainingroom classroom courtyard dormitory rooftop'.split()
 SAFE=re.compile(r'^[A-Za-z0-9_.-]+$')
 def build(root):
@@ -47,9 +50,9 @@ def build(root):
  for n in ('shader','actor-shader','m_fdc'):
   row=required(n);base[n]=file_for(row)
  for code in CODES:
-  outfit='0000' if code in ('nasr','krnh') else '0002'
+  outfit=OUTFITS.get(code,'casl-0002')
   try:
-   body=required(f'mdl_chr_{code}-casl-{outfit}_body');hair=required(f'mdl_chr_{code}-base-0000_hair');face=required(f'mdl_chr_{code}-base-0000_face')
+   body=required(f'mdl_chr_{code}-{outfit}_body');hair=required(f'mdl_chr_{code}-base-0000_hair');face=required(f'mdl_chr_{code}-base-0000_face')
    dependencies={}
    for r in (body,hair,face):dependencies.update(closure(r))
    # This Player's character root does not preload arbitrary dependency bundles.

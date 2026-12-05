@@ -20,7 +20,13 @@
   nasr:['#988d83','#988d83','#ffffff','根緒亜紗里','根绪亚纱里','根绪亚沙里','あさり先生','Asari'],
   // No dedicated entry in the verified settings; use the game's otherCharacter.
   krnh:['#988d83','#988d83','#ffffff','賀陽燐羽','贺阳燐羽','燐羽','りんは','Rinha'],
- };
+  // No dedicated entry in the verified settings; use the game's otherCharacter.
+  hkne:['#988d83','#988d83','#ffffff','氷渡香名江','冰渡香名江','香名江','ひわたりかなえ','Kanae'],
+  // No dedicated entry in the verified settings; use the game's otherCharacter.
+  trda:['#988d83','#988d83','#ffffff','訓練員DA','训练员DA','トレーナーDA','Trainer DA'],
+  trvi:['#988d83','#988d83','#ffffff','訓練員VI','训练员VI','トレーナーVI','Trainer VI'],
+  trvo:['#988d83','#988d83','#ffffff','訓練員VO','训练员VO','トレーナーVO','Trainer VO'],
+};
  const neutral=['#988d83','#988d83','#ffffff'];
  const valid=x=>typeof x==='string'&&/^#[0-9a-f]{6}$/i.test(x);
  const custom=a=>valid(a?.nameColor)&&valid(a?.nameColorEnd);

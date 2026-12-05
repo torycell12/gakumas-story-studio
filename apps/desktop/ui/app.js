@@ -59,7 +59,7 @@
   if(new URLSearchParams(location.search).get('headEffects')==='1')for(const [name,label] of Object.entries({Gloom:'惊讶阴影线',Drool:'口水贴片'}))faceShapeAssets.push({id:'asset-face-effect.'+name,type:'表情',alias:label,source:'effect.'+name});
   if(new URLSearchParams(location.search).get('eyeMaterials')==='1')for(const [name,label] of Object.entries({NoHighlight:'眼睛无高光',Sparkle:'眼睛闪闪',SparkleSmall:'眼睛细闪',Kiran:'眼睛闪光',Move:'眼睛移动图案',Heart:'爱心眼'}))faceShapeAssets.push({id:'asset-face-eyeMaterial.'+name,type:'表情',alias:label,source:'eyeMaterial.'+name});
   if(new URLSearchParams(location.search).get('eyeBones')==='1')for(const [name,label] of Object.entries({EyesLeft:'眼球向左（实验）',EyesRight:'眼球向右（实验）',EyesUp:'眼球向上（实验）',EyesDown:'眼球向下（实验）'}))faceShapeAssets.push({id:'asset-face-bone.'+name,type:'表情',alias:label,source:'bone.'+name});
-  const actorNames={hski:'花海咲季',fktn:'藤田ことね',amao:'有村麻央',kllj:'葛城リーリヤ',kcna:'倉本千奈',ssmk:'紫雲清夏',shro:'篠澤広',hrnm:'姫崎莉波',hume:'花海佑芽',jsna:'十王星南',hmsz:'秦谷美鈴',atbm:'雨夜燕',nasr:'根緒亜紗里',krnh:'賀陽燐羽'};
+  const actorNames={hski:'花海咲季',fktn:'藤田ことね',amao:'有村麻央',kllj:'葛城リーリヤ',kcna:'倉本千奈',ssmk:'紫雲清夏',shro:'篠澤広',hrnm:'姫崎莉波',hume:'花海佑芽',jsna:'十王星南',hmsz:'秦谷美鈴',atbm:'雨夜燕',nasr:'根緒亜紗里',krnh:'賀陽燐羽',hkne:'氷渡香名江',trda:'訓練員DA',trvi:'訓練員VI',trvo:'訓練員VO'};
   const availableActors=new Set((new URLSearchParams(location.search).get('actors')||'').split(',').filter(code=>Object.hasOwn(actorNames,code)));
   const missingActorShapes=new Set((new URLSearchParams(location.search).get('missingShapes')||'').split(','));
   const actorAssets=Object.entries(actorNames).filter(([code])=>availableActors.has(code)).map(([code,source])=>({id:'asset-actor-'+code,type:'角色',alias:'',source}));

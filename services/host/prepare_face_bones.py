@@ -9,7 +9,7 @@ out.mkdir(exist_ok=False);pass # dependencies installed in the Python environmen
 import UnityPy
 warnings.filterwarnings('ignore',category=UnityPy.exceptions.UnityVersionFallbackWarning);UnityPy.config.FALLBACK_UNITY_VERSION='6000.0.77f1'
 base=catalog/'bundles';report=[]
-for code in 'ttmr hski fktn amao kllj kcna ssmk shro hrnm hume jsna hmsz atbm nasr krnh'.split():
+for code in 'ttmr hski fktn amao kllj kcna ssmk shro hrnm hume jsna hmsz atbm nasr krnh hkne trda trvi trvo'.split():
     env=UnityPy.load(str(base/f'mdl_chr_{code}-base-0000_face.bundle'));obj=next(o for o in env.objects if o.type.name=='MonoBehaviour' and o.read().m_Script.read().m_ClassName=='VLActorFaceModel');data=obj.read();tree=obj.read_typetree();bones=[x.read().m_GameObject.read().m_Name for x in data.bones];poses=tree['bindposes'];weights=tree['boneWeightAndIndices']
     mesh=data.mesh.read();count=mesh.m_VertexData.m_VertexCount
     if len(weights)!=count*4 or len(bones)!=len(poses) or bones[:3]!=['Head_Face','LeftEye','RightEye']:raise ValueError('unsupported face bone layout '+code)

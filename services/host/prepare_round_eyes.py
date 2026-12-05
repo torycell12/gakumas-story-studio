@@ -10,7 +10,7 @@ out.mkdir(exist_ok=False)
 pass # dependencies installed in the Python environment
 import UnityPy
 warnings.filterwarnings('ignore',category=UnityPy.exceptions.UnityVersionFallbackWarning);UnityPy.config.FALLBACK_UNITY_VERSION='6000.0.77f1'
-source=catalog/'bundles';codes='ttmr hski fktn amao kllj kcna ssmk shro hrnm hume jsna hmsz atbm nasr krnh'.split();available=[];missing=[]
+source=catalog/'bundles';codes='ttmr hski fktn amao kllj kcna ssmk shro hrnm hume jsna hmsz atbm nasr krnh hkne trda trvi trvo'.split();available=[];missing=[]
 for code in codes:
     files=[source/f'mef_pfb_chr_{code}_eye-shiromaru-001_{side}.bundle' for side in 'lr']
     if not all(p.is_file() for p in files):missing.append(code);continue

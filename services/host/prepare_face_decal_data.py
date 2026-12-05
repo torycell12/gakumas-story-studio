@@ -13,7 +13,7 @@ import UnityPy
 warnings.filterwarnings('ignore',category=UnityPy.exceptions.UnityVersionFallbackWarning)
 UnityPy.config.FALLBACK_UNITY_VERSION='6000.0.77f1'
 base=catalog/'bundles'
-codes='ttmr hski fktn amao kllj kcna ssmk shro hrnm hume jsna hmsz atbm nasr krnh'.split()
+codes='ttmr hski fktn amao kllj kcna ssmk shro hrnm hume jsna hmsz atbm nasr krnh hkne trda trvi trvo'.split()
 expected={'Shadow','Pale','CheekWhole','LeftCheek','RightCheek','LeftCheekLine','RightCheekLine','CheekLineWhole'}
 for code in codes:
     bundle=UnityPy.load(str(base/f'mdl_chr_{code}-base-0000_face.bundle'));items=[]

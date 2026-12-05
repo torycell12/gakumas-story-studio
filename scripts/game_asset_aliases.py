@@ -17,17 +17,18 @@ from resource_catalog import require_catalog
 import costume_catalog
 import film_motions
 
-CHARACTERS = dict(zip('ttmr hski fktn amao kllj kcna ssmk shro hrnm hume jsna hmsz atbm nasr krnh'.split(),
-                      '月村手毬 花海咲季 藤田琴音 有村麻央 葛城莉莉娅 仓本千奈 紫云清夏 篠泽广 姬崎莉波 花海佑芽 十王星南 秦谷美铃 雨夜燕 根绪亚纱里 贺阳燐羽'.split()))
+CHARACTERS = dict(zip('ttmr hski fktn amao kllj kcna ssmk shro hrnm hume jsna hmsz atbm nasr krnh hkne trda trvi trvo'.split(),
+                      '月村手毬 花海咲季 藤田琴音 有村麻央 葛城莉莉娅 仓本千奈 紫云清夏 篠泽广 姬崎莉波 花海佑芽 十王星南 秦谷美铃 雨夜燕 根绪亚纱里 贺阳燐羽 冰渡香名江 训练员DA 训练员VI 训练员VO'.split()))
 SOURCE_NAMES={**CHARACTERS,**dict(fktn='藤田ことね',kllj='葛城リーリヤ',kcna='倉本千奈',ssmk='紫雲清夏',shro='篠澤広',
-                                  hrnm='姫崎莉波',hmsz='秦谷美鈴',nasr='根緒亜紗里',krnh='賀陽燐羽')}
+                                  hrnm='姫崎莉波',hmsz='秦谷美鈴',nasr='根緒亜紗里',krnh='賀陽燐羽',hkne='氷渡香名江',
+                                  trda='訓練員DA',trvi='訓練員VI',trvo='訓練員VO')}
 SLOT = re.compile(r'(?<![a-zA-Z0-9])(?:'+'|'.join(CHARACTERS)+r'|[0-9]+)(?![a-zA-Z0-9])')
 FORMAT = {'.acb':'ACB','.awb':'AWB','.mp3':'MP3','.usm':'USM','.txt':'文本'}
 ROLES = {'b':'身体','f':'面部','c':'镜头'}
 PREFIX = {'img':'图片','sud':'音频','adv':'剧情','mot':'动画','mov':'视频','mdl':'模型','env':'场景','fbx':'模型部件','tln':'时间轴','eff':'特效','mef':'效果素材','crw':'观众','ttn':'界面','scl':'场景配置','fgd':'前景','sky':'天空','t':'纹理'}
 BASE_MOTIONS = dict(shy='mot_all_chr_ttmr_tereru-002_in_b',idle='mot_all_chr_ttmr_idle-001_in_b',
                     angry='mot_all_chr_ttmr_angry-001_in_b',yes='mot_all_chr_cmmn_yes-003_in_b')
-NAME_EVIDENCE = {name[-2:]:code for code,name in CHARACTERS.items() if code not in ('kllj','nasr','shro','atbm')}
+NAME_EVIDENCE = {name[-2:]:code for code,name in CHARACTERS.items() if code not in ('kllj','nasr','shro','atbm','trda','trvi','trvo')}
 NAME_EVIDENCE.update({'莉莉娅':'kllj','莉莉亞':'kllj','亚纱里':'nasr','篠泽广':'shro','雨夜燕':'atbm','莉波':'hrnm','美鈴':'hmsz','星南':'jsna'})
 GENERIC_AUDIO = set('sud se vo music bgm adv system general part event live chr all normal true special inst chorus game unit cmmn common version ver full acb awb mp mp3 pre cidol csprt cstm hkne studentcouncil char'.split())|set(CHARACTERS)
 

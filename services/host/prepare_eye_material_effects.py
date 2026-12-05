@@ -8,7 +8,7 @@ if not out.is_relative_to(catalog/'player-view'):raise SystemExit('Output must b
 out.mkdir(exist_ok=False);pass # dependencies installed in the Python environment
 import UnityPy
 warnings.filterwarnings('ignore',category=UnityPy.exceptions.UnityVersionFallbackWarning);UnityPy.config.FALLBACK_UNITY_VERSION='6000.0.77f1'
-source=catalog/'bundles';codes='ttmr hski fktn amao kllj kcna ssmk shro hrnm hume jsna hmsz atbm nasr krnh'.split();effects={'NoHighlight':'nohighlight','Sparkle':'kirakira','SparkleSmall':'kirakirasmall','Kiran':'kiran','Move':'move','Heart':'heart'};report={}
+source=catalog/'bundles';codes='ttmr hski fktn amao kllj kcna ssmk shro hrnm hume jsna hmsz atbm nasr krnh hkne trda trvi trvo'.split();effects={'NoHighlight':'nohighlight','Sparkle':'kirakira','SparkleSmall':'kirakirasmall','Kiran':'kiran','Move':'move','Heart':'heart'};report={}
 for effect,suffix in effects.items():
  available=[]
  for code in codes:

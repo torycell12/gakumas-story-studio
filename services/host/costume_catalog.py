@@ -4,8 +4,12 @@ from pathlib import Path
 
 BODY=re.compile(r'mdl_chr_([a-z0-9]+)-([a-z0-9]+)-([a-z0-9]+)_body')
 SAFE=re.compile(r'[A-Za-z0-9_.-]+')
-KNOWN=set('ttmr hski fktn amao kllj kcna ssmk shro hrnm hume jsna hmsz atbm nasr krnh'.split())
+KNOWN=set('ttmr hski fktn amao kllj kcna ssmk shro hrnm hume jsna hmsz atbm nasr krnh hkne trda trvi trvo'.split())
+# hkne has no casl body in the game data; its uniform is the default.
+# The trainers (trda/trvi/trvo) only ship training outfits.
 DEFAULT={code:('casl','0000' if code in ('nasr','krnh') else '0002') for code in KNOWN}
+DEFAULT['hkne']=('schl','0000')
+for _trainer in ('trda','trvi','trvo'): DEFAULT[_trainer]=('trng','0000')
 
 def load(root):
     root=Path(root).resolve();index=root/'bundles.jsonl';base=(root/'bundles').resolve();rows=[]

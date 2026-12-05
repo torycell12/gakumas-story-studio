@@ -201,13 +201,18 @@ def main():
     film_root = args.catalog_root
     face_dir = film_root / 'face'
     roster_capable = (player.parent / 'creator-roster-v1').is_file()
-    roster_codes = 'hski fktn amao kllj kcna ssmk shro hrnm hume jsna hmsz atbm nasr krnh'.split()
+    roster_codes = 'hski fktn amao kllj kcna ssmk shro hrnm hume jsna hmsz atbm nasr krnh hkne trda trvi trvo'.split()
+    # Default outfit per roster character. hkne (Kanae) ships no casl body in the game
+    # data, so its school uniform stands in as the default body. The three trainers
+    # (trda/trvi/trvo) only ship training outfits, so trng-0000 is the default.
+    roster_outfits = {'nasr': ('casl', '0000'), 'krnh': ('casl', '0000'), 'hkne': ('schl', '0000'),
+                      'trda': ('trng', '0000'), 'trvi': ('trng', '0000'), 'trvo': ('trng', '0000')}
     actor_codes, missing_shapes = [], []
     if faces and performance and arrangement:
         for code in (roster_codes if roster_capable else ['fktn'] if (player.parent / 'creator-characters-v1').is_file() else []):
-            outfit = '0000' if code in ('nasr','krnh') else '0002'
+            outfit_series, outfit_number = roster_outfits.get(code, ('casl', '0002'))
             data_path = face_dir / f'mdl_chr_{code}-base-0000_face.json'
-            names = (f'mdl_chr_{code}-casl-{outfit}_body',f'mdl_chr_{code}-base-0000_hair',f'{code}-face-exposed')
+            names = (f'mdl_chr_{code}-{outfit_series}-{outfit_number}_body',f'mdl_chr_{code}-base-0000_hair',f'{code}-face-exposed')
             if not data_path.is_file() or not all((bundles / (name + '.bundle')).is_file() for name in names): continue
             try:
                 data=json.loads(data_path.read_text(encoding='utf-8'))
