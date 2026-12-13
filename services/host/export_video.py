@@ -206,7 +206,7 @@ def reduce_audio_inputs(entries, ffmpeg, directory):
             origin=min(round(entry['start']*1000) for entry in batch)/1000
             length=max(round(entry['start']*1000)/1000+entry['length'] for entry in batch)-origin
             args,filters,labels=audio_graph(batch,first=0,origin=origin)
-            filters.append(''.join(labels)+f'amix=inputs={len(labels)}:normalize=0:duration=longest,apad,atrim=duration={length:.9f}[mix]')
+            filters.append(''.join(labels)+f'amix=inputs={len(labels)}:normalize=0:duration=longest,asetpts=N/SR/TB,apad=whole_dur={length:.9f},atrim=duration={length:.9f}[mix]')
             stem=directory/f'mix-{level}-{group//AUDIO_BATCH_INPUTS}.wav'
             graph=stem.with_suffix('.txt');graph.write_text(';'.join(filters),encoding='utf-8')
             command=[ffmpeg,'-hide_banner','-loglevel','error','-nostdin','-y',*args,
@@ -396,8 +396,9 @@ class VideoExport:
                 filters.append(f'[{video_label}]ass=captions.ass{fonts_option}[v]');args+=['-map','[v]']
             else: args+=['-map','0:v:0']
             if audio_labels:
+                pad_dur=self.end_frame/self.fps if config.get('diagnosticRange') is not None else self.frames/self.fps
                 trim=(f'atrim=start={self.start_frame/self.fps:.9f}:end={self.end_frame/self.fps:.9f},asetpts=N/SR/TB' if config.get('diagnosticRange') is not None else f'atrim=duration={self.frames/self.fps:.9f}')
-                filters.append(''.join(audio_labels)+f'amix=inputs={len(audio_labels)}:normalize=0:duration=longest,apad,{trim}[a]');args+=['-map','[a]','-c:a','aac','-b:a','192k']
+                filters.append(''.join(audio_labels)+f'amix=inputs={len(audio_labels)}:normalize=0:duration=longest,asetpts=N/SR/TB,apad=whole_dur={pad_dur:.9f},{trim}[a]');args+=['-map','[a]','-c:a','aac','-b:a','192k']
             if filters:
                 (self.directory/'filter.txt').write_text(';'.join(filters),encoding='utf-8');args+=['-filter_complex_script','filter.txt']
             if self.gpu_video:

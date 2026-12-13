@@ -57,7 +57,7 @@ class AudioLoopExportTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'循环点'):validate_original_loop(self.file,{**loop,'end':9000})
     def test_loop_mixes_with_one_shot_and_ends_without_video(self):
         first=audio_filter(1,.1,1.1,.25,1.1,.5,0,0,True);second=audio_filter(2,.2,.5,0,.5,.25,0,0,False)
-        graph=first+';'+second+';[a1][a2]amix=inputs=2:normalize=0:duration=longest,apad,atrim=duration=1.2[a]'
+        graph=first+';'+second+';[a1][a2]amix=inputs=2:normalize=0:duration=longest,asetpts=N/SR/TB,apad=whole_dur=1.2,atrim=duration=1.2[a]'
         args=['ffmpeg','-v','error','-f','lavfi','-i','anullsrc=r=16000:cl=mono:d=2',*audio_input_args(self.file,True),*audio_input_args(self.file,False),'-filter_complex',graph,'-map','[a]','-f','s16le','-ac','1','-ar','16000','pipe:1']
         result=subprocess.run(args,capture_output=True,check=True,timeout=15,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0)).stdout;pcm=struct.unpack('<'+'h'*(len(result)//2),result)
         self.assertEqual(len(pcm),round(1.2*self.rate));self.assertAlmostEqual(pcm[round(.46*self.rate)],1000,delta=20);self.assertAlmostEqual(pcm[round(.8*self.rate)],-4000,delta=20)

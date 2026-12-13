@@ -26,7 +26,7 @@ class AudioBatchTests(unittest.TestCase):
                      for i in range(14)]
             def render(items):
                 args,filters,labels=audio_graph(items,first=0)
-                filters.append(''.join(labels)+f'amix=inputs={len(labels)}:normalize=0,apad,atrim=duration=1.2[out]')
+                filters.append(''.join(labels)+f'amix=inputs={len(labels)}:normalize=0,asetpts=N/SR/TB,apad=whole_dur=1.2,atrim=duration=1.2[out]')
                 graph=root/'final.txt';graph.write_text(';'.join(filters),encoding='utf8')
                 result=subprocess.run([shutil.which('ffmpeg'),'-v','error',*args,'-filter_complex_script',str(graph),'-map','[out]',
                                        '-ar','48000','-ac','2','-f','f32le','pipe:1'],capture_output=True,check=True,timeout=30,
