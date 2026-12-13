@@ -198,6 +198,18 @@ internal sealed class HairBodyContact
         shift=prior;
         return false;
     }
+    Vector3 DampTransition(int id,float dt,Vector3 prior,Vector3 target,ref bool? clearAtRest)
+    {
+        if(dt<=0)return target;
+        float stepCap=Mathf.Max(.008f,dt*.85f);
+        if((target-prior).sqrMagnitude<=stepCap*stepCap)return target;
+        var clamped=Vector3.MoveTowards(prior,target,stepCap);
+        bool dummy=false;
+        if(!BlockedCheck(id,clamped,false,ref clearAtRest,ref dummy))return clamped;
+        var faster=Vector3.MoveTowards(prior,target,Mathf.Max(.016f,dt*1.8f));
+        if(!BlockedCheck(id,faster,false,ref clearAtRest,ref dummy))return faster;
+        return target;
+    }
     Vector3 SearchClearance(int id,float dt,bool includeHands,Vector3 forward,Vector3 right,Vector3 bend,ref bool? clearAtRest,ref bool blockedByHands,out bool resolved)
     {
         resolved=true;
@@ -224,7 +236,7 @@ internal sealed class HairBodyContact
             for(float delta=.006f;delta<.126f;delta+=.008f)for(int i=0;i<count;i++)
             {
                 var candidate=Vector3.ClampMagnitude(prior+dirs[i]*delta,strand.maxOffset);
-                if(!BlockedCheck(id,candidate,includeHands,ref clearAtRest,ref blockedByHands))return candidate;
+                if(!BlockedCheck(id,candidate,includeHands,ref clearAtRest,ref blockedByHands))return DampTransition(id,dt,prior,candidate,ref clearAtRest);
             }
         }
         const float step=.012f;
@@ -239,7 +251,8 @@ internal sealed class HairBodyContact
                 for(int j=0;j<3;j++){float mid=(low+high)*.5f;if(BlockedCheck(id,dir*mid,includeHands,ref clearAtRest,ref blockedByHands))low=mid;else high=mid;}
                 var result=dir*Mathf.Min(r,high+.0015f);
                 if(dt>0 && last>.001f){var smooth=Vector3.MoveTowards(prior,result,dt*.7f);if(!BlockedCheck(id,smooth,includeHands,ref clearAtRest,ref blockedByHands))return smooth;}
-                return BlockedCheck(id,result,includeHands,ref clearAtRest,ref blockedByHands)?dir*r:result;
+                var chosen=BlockedCheck(id,result,includeHands,ref clearAtRest,ref blockedByHands)?dir*r:result;
+                return DampTransition(id,dt,prior,chosen,ref clearAtRest);
             }
         }
         resolved=false;

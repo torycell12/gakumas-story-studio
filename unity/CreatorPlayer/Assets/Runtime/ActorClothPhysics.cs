@@ -475,6 +475,11 @@ public sealed class ActorClothPhysics : MonoBehaviour
             var old=s.position;
             var damping=Mathf.Clamp01(s.data.damping);
             var velocity=advance?(s.position-s.previous)*(1f-damping):Vector3.zero;
+            if(advance && Mode==ActorPhysicsMode.Hybrid && isHair)
+            {
+                var anchorStep=hasPreviousAnchor?s.anchor.bone.TransformPoint(s.anchor.lastInverse.MultiplyPoint3x4(s.previous))-s.previous:Vector3.zero;
+                velocity=anchorStep+Vector3.ClampMagnitude(velocity-anchorStep,Mathf.Max(.008f,length*.22f));
+            }
             var point=s.position+velocity+Physics.gravity*(gravityScale*dt*dt);
             var stiffness=Mathf.Clamp(s.data.stiffness,0f,.3f);
             point=Vector3.Lerp(point,restTip,stiffness);
@@ -495,6 +500,27 @@ public sealed class ActorClothPhysics : MonoBehaviour
             var desired=UseAuthored && s.limit!=null ? directionFinal.normalized*length :
                 Vector3.RotateTowards(restDirection,directionFinal.normalized*length,angleLimit*Mathf.Deg2Rad,0);
             if(refineContacts && s.data.name.Contains("Skirt"))desired=RefineDirection(s,origin,restDirection,desired,length,radius,angleLimit);
+            if(Mode==ActorPhysicsMode.Hybrid && isHair)
+            {
+                if(s.hybridCap>0)
+                {
+                    float angle=Vector3.Angle(restDirection,desired),knee=s.hybridCap*.7f;
+                    if(angle>knee)
+                    {
+                        float band=s.hybridCap-knee;
+                        float limited=knee+band*(1-Mathf.Exp(-(angle-knee)/band));
+                        desired=Vector3.RotateTowards(restDirection,desired,limited*Mathf.Deg2Rad,0);
+                    }
+                }
+                if(s.limit!=null)
+                {
+                    s.bone.rotation=Quaternion.FromToRotation(restDirection,desired)*s.bone.rotation;
+                    ApplyLimit(s);
+                    var clamped=s.child.position-origin;
+                    if(clamped.sqrMagnitude>1e-10f)desired=clamped.normalized*length;
+                    s.bone.localRotation=s.poseLocal;
+                }
+            }
             // Contact is evaluated after the swing cone. Rotate on the fixed-length sphere
             // so restoring bone length cannot put the tip back inside the collider.
             for(int pass=0;pass<2;pass++)
@@ -506,7 +532,7 @@ public sealed class ActorClothPhysics : MonoBehaviour
             var rotation=Quaternion.FromToRotation(restDirection,desired);
             if(firstStep && s.data.name=="RightBackJacket1_S")DebugFirstBackStep=$"origin={origin.ToString("F8")} rest={restTip.ToString("F8")} point={point.ToString("F8")} desired={desired.ToString("F8")} angle={Quaternion.Angle(Quaternion.identity,rotation):F8}";
             s.bone.rotation=rotation*s.bone.rotation;
-            if(UseAuthored)ApplyLimit(s);
+            if(UseAuthored && !(Mode==ActorPhysicsMode.Hybrid && isHair))ApplyLimit(s);
             if(advance){s.previous=old;s.position=s.child.position;}
         }
         if(ChainLinks>0)SolveLinks(advance);
@@ -516,32 +542,15 @@ public sealed class ActorClothPhysics : MonoBehaviour
     }
     void StabilizeHair(bool advance)
     {
+        if(!advance)return;
         foreach(var s in segments)
         {
             if(!s.initialized)continue;
-            var before=s.child.position;
-            if(s.hybridCap>0)
-            {
-                var delta=Quaternion.Inverse(s.poseLocal)*s.bone.localRotation;
-                float angle=Quaternion.Angle(Quaternion.identity,delta), knee=s.hybridCap*.7f;
-                if(angle>knee)
-                {
-                    float band=s.hybridCap-knee;
-                    float limited=knee+band*(1-Mathf.Exp(-(angle-knee)/band));
-                    s.bone.localRotation=s.poseLocal*Quaternion.SlerpUnclamped(Quaternion.identity,delta,limited/angle);
-                }
-            }
-            if(!advance)continue;
             var tip=s.child.position;
             var velocity=s.position-s.previous;
-            var outward=before-tip;
-            if(outward.sqrMagnitude>1e-12f)
-            {
-                outward.Normalize();
-                var anchorMotion=hasPreviousAnchor ? s.anchor.bone.TransformPoint(s.anchor.lastInverse.MultiplyPoint3x4(s.previous))-s.previous : Vector3.zero;
-                velocity-=outward*Mathf.Max(0,Vector3.Dot(velocity-anchorMotion,outward));
-            }
-            // Also transport descendants of a limited parent. Both Verlet samples must follow the correction.
+            var anchorStep=hasPreviousAnchor?s.anchor.bone.TransformPoint(s.anchor.lastInverse.MultiplyPoint3x4(s.previous))-s.previous:Vector3.zero;
+            float maxStep=Mathf.Max(.008f,Vector3.Distance(s.bone.position,tip)*.22f);
+            velocity=anchorStep+Vector3.ClampMagnitude(velocity-anchorStep,maxStep);
             s.position=tip;s.previous=tip-velocity;
         }
     }
@@ -595,6 +604,11 @@ public sealed class ActorClothPhysics : MonoBehaviour
                 var push=normal*((clearance-distance)/distance);
                 float w=1-t,denominator=w*w+t*t;
                 leftPush+=push*(w/denominator);rightPush+=push*(t/denominator);
+            }
+            if(advance && Mode==ActorPhysicsMode.Hybrid && isHair)
+            {
+                leftPush=Vector3.ClampMagnitude(leftPush,.008f);
+                rightPush=Vector3.ClampMagnitude(rightPush,.008f);
             }
             OffsetTip(left,leftPush);OffsetTip(right,rightPush);
         }
