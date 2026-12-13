@@ -314,13 +314,10 @@ public sealed class ActorClothPhysics : MonoBehaviour
                     float restLength=Vector3.Distance(root.InverseTransformPoint(left.child.position),root.InverseTransformPoint(right.child.position));
                     float radius=Mathf.Max(0,layer.radius);
                     float minimumSpacing=Mathf.Max(2f*radius,left.childData.radiusA+right.childData.radiusA);
-                    // Closely layered hair can be narrower than the authored collision diameter.
-                    // Oversized links force the strands apart and lever their ends up at the shoulder.
-                    if(isHair)
-                    {
-                        radius=Mathf.Min(radius,restLength*.5f);
-                        minimumSpacing=Mathf.Min(minimumSpacing,restLength);
-                    }
+                    // Closely layered hair and skirt panels can be narrower than the authored collision
+                    // diameter. Oversized links force the ring apart and lever the hem outward/upward.
+                    radius=Mathf.Min(radius,restLength*.5f);
+                    minimumSpacing=Mathf.Min(minimumSpacing,restLength);
                     links.Add(new Link {left=left,right=right,radius=radius,minimumSpacing=minimumSpacing,
                         smoothing=Mathf.Clamp01(layer.smoothing),restLength=restLength});
                 }
@@ -602,17 +599,18 @@ public sealed class ActorClothPhysics : MonoBehaviour
             float gap=Mathf.Max(0,link.minimumSpacing*scale-length);
             float change=gap>0 ? gap : (link.restLength*scale-length)*link.smoothing;
             var rightPush=ab*(.5f*change/length);var leftPush=-rightPush;
-            foreach(var col in link.obstacles)
-            {
-                var axis=col.b-col.a;
-                ClosestSegmentParameters(a,ab,col.a,axis,out float t,out float u);
-                var normal=(a+ab*t)-(col.a+axis*u);
-                float distance=normal.magnitude,clearance=radius+Mathf.Lerp(col.ra,col.rb,u);
-                if(distance>=clearance || distance<1e-6f)continue;
-                var push=normal*((clearance-distance)/distance);
-                float w=1-t,denominator=w*w+t*t;
-                leftPush+=push*(w/denominator);rightPush+=push*(t/denominator);
-            }
+            if(isHair)
+                foreach(var col in link.obstacles)
+                {
+                    var axis=col.b-col.a;
+                    ClosestSegmentParameters(a,ab,col.a,axis,out float t,out float u);
+                    var normal=(a+ab*t)-(col.a+axis*u);
+                    float distance=normal.magnitude,clearance=radius+Mathf.Lerp(col.ra,col.rb,u);
+                    if(distance>=clearance || distance<1e-6f)continue;
+                    var push=normal*((clearance-distance)/distance);
+                    float w=1-t,denominator=w*w+t*t;
+                    leftPush+=push*(w/denominator);rightPush+=push*(t/denominator);
+                }
             if(advance && Mode==ActorPhysicsMode.Hybrid && isHair)
             {
                 leftPush=Vector3.ClampMagnitude(leftPush,.004f);
