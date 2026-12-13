@@ -478,17 +478,22 @@ public sealed class ActorClothPhysics : MonoBehaviour
             if(advance && Mode==ActorPhysicsMode.Hybrid && isHair)
             {
                 var anchorStep=hasPreviousAnchor?s.anchor.bone.TransformPoint(s.anchor.lastInverse.MultiplyPoint3x4(s.previous))-s.previous:Vector3.zero;
-                velocity=anchorStep+Vector3.ClampMagnitude(velocity-anchorStep,Mathf.Max(.008f,length*.22f));
+                velocity=anchorStep+Vector3.ClampMagnitude(velocity-anchorStep,Mathf.Max(.005f,length*.12f));
             }
             var point=s.position+velocity+Physics.gravity*(gravityScale*dt*dt);
             var stiffness=Mathf.Clamp(s.data.stiffness,0f,.3f);
             point=Vector3.Lerp(point,restTip,stiffness);
             var radius=TipRadius(s);
+            bool hybridHair=Mode==ActorPhysicsMode.Hybrid && isHair;
             for(int iteration=0;iteration<constraintIterations;iteration++)
             {
                 var direction=point-origin;if(direction.sqrMagnitude<1e-12f)direction=restDirection;
                 point=origin+direction.normalized*length;
-                foreach(var c in s.obstacles) point=ResolveCollision(point,radius,c);
+                foreach(var c in s.obstacles)
+                {
+                    bool limb=hybridHair && IsLimbCollider(c);
+                    point=ResolveCollision(point,limb?radius*.35f:radius,c,limb?.68f:1f);
+                }
                 if(separateClothingLayers && (!UseAuthored || !s.hasChain) && s.data.name.Contains("Jacket"))point=ResolveLayer(point,s);
                 if(experimentalHandCollisions && s.data.name.Contains("Jacket"))
                     foreach(var c in colliders)
@@ -500,7 +505,7 @@ public sealed class ActorClothPhysics : MonoBehaviour
             var desired=UseAuthored && s.limit!=null ? directionFinal.normalized*length :
                 Vector3.RotateTowards(restDirection,directionFinal.normalized*length,angleLimit*Mathf.Deg2Rad,0);
             if(refineContacts && s.data.name.Contains("Skirt"))desired=RefineDirection(s,origin,restDirection,desired,length,radius,angleLimit);
-            if(Mode==ActorPhysicsMode.Hybrid && isHair)
+            if(hybridHair)
             {
                 if(s.hybridCap>0)
                 {
@@ -523,11 +528,14 @@ public sealed class ActorClothPhysics : MonoBehaviour
             }
             // Contact is evaluated after the swing cone. Rotate on the fixed-length sphere
             // so restoring bone length cannot put the tip back inside the collider.
+            float nonLimbCap=hybridHair?(s.hybridCap>0?Mathf.Min(45f,s.hybridCap+10f):38f):65f;
             for(int pass=0;pass<2;pass++)
                 foreach(var c in s.obstacles)
                 {
-                    desired=RotateOutside(origin,desired,restDirection,.5f,radius*.75f,c);
-                    desired=RotateOutside(origin,desired,restDirection,1f,radius,c);
+                    bool limb=hybridHair && IsLimbCollider(c);
+                    float r=limb?radius*.35f:radius, bScale=limb?.68f:1f, cap=limb?Mathf.Min(nonLimbCap,32f):nonLimbCap;
+                    desired=RotateOutside(origin,desired,restDirection,.5f,r*.75f,c,bScale,cap);
+                    desired=RotateOutside(origin,desired,restDirection,1f,r,c,bScale,cap);
                 }
             var rotation=Quaternion.FromToRotation(restDirection,desired);
             if(firstStep && s.data.name=="RightBackJacket1_S")DebugFirstBackStep=$"origin={origin.ToString("F8")} rest={restTip.ToString("F8")} point={point.ToString("F8")} desired={desired.ToString("F8")} angle={Quaternion.Angle(Quaternion.identity,rotation):F8}";
@@ -549,7 +557,7 @@ public sealed class ActorClothPhysics : MonoBehaviour
             var tip=s.child.position;
             var velocity=s.position-s.previous;
             var anchorStep=hasPreviousAnchor?s.anchor.bone.TransformPoint(s.anchor.lastInverse.MultiplyPoint3x4(s.previous))-s.previous:Vector3.zero;
-            float maxStep=Mathf.Max(.008f,Vector3.Distance(s.bone.position,tip)*.22f);
+            float maxStep=Mathf.Max(.005f,Vector3.Distance(s.bone.position,tip)*.12f);
             velocity=anchorStep+Vector3.ClampMagnitude(velocity-anchorStep,maxStep);
             s.position=tip;s.previous=tip-velocity;
         }
@@ -607,8 +615,8 @@ public sealed class ActorClothPhysics : MonoBehaviour
             }
             if(advance && Mode==ActorPhysicsMode.Hybrid && isHair)
             {
-                leftPush=Vector3.ClampMagnitude(leftPush,.008f);
-                rightPush=Vector3.ClampMagnitude(rightPush,.008f);
+                leftPush=Vector3.ClampMagnitude(leftPush,.004f);
+                rightPush=Vector3.ClampMagnitude(rightPush,.004f);
             }
             OffsetTip(left,leftPush);OffsetTip(right,rightPush);
         }
@@ -621,10 +629,11 @@ public sealed class ActorClothPhysics : MonoBehaviour
             }
     }
     float TipRadius(Segment s) => Mathf.Clamp(s.childData.radiusA*collisionRadiusScale,0f,.04f) * Mathf.Abs(actorRoot.lossyScale.x);
-    static Vector3 RotateOutside(Vector3 origin,Vector3 direction,Vector3 rest,float fraction,float radius,BodyCollider c)
+    static bool IsLimbCollider(BodyCollider c) => c.sleeveSide!=0 || c.data.name.Contains("Arm") || c.data.name.Contains("Hand");
+    static Vector3 RotateOutside(Vector3 origin,Vector3 direction,Vector3 rest,float fraction,float radius,BodyCollider c,float bodyScale=1f,float maxAngleDeg=65f)
     {
         var p=origin+direction*fraction;
-        ClosestCollision(p,radius,c,out var center,out float clearance);
+        ClosestCollision(p,radius,c,out var center,out float clearance,bodyScale);
         if((p-center).sqrMagnitude>=clearance*clearance) return direction;
         var toward=center-origin;
         float d=toward.magnitude, length=direction.magnitude, lever=length*fraction;
@@ -639,7 +648,7 @@ public sealed class ActorClothPhysics : MonoBehaviour
         if(tangent.sqrMagnitude<1e-10f)return direction;
         cosine=Mathf.Clamp(cosine,-1,1);
         var outside=(axis*cosine+tangent.normalized*Mathf.Sqrt(1-cosine*cosine))*length;
-        return Vector3.RotateTowards(rest,outside,65f*Mathf.Deg2Rad,0);
+        return Vector3.RotateTowards(rest,outside,maxAngleDeg*Mathf.Deg2Rad,0);
     }
     Vector3 RefineDirection(Segment segment,Vector3 origin,Vector3 rest,Vector3 original,float length,float radius,float angleLimit)
     {
@@ -688,21 +697,21 @@ public sealed class ActorClothPhysics : MonoBehaviour
     }
     // Type interpretation is provisional: type 1 is treated as a tapered capsule,
     // type 2 as a sphere. Verify shapes and transforms against the source game.
-    static Vector3 ResolveCollision(Vector3 point,float radius,BodyCollider col)
+    static Vector3 ResolveCollision(Vector3 point,float radius,BodyCollider col,float bodyScale=1f)
     {
-        ClosestCollision(point,radius,col,out var closest,out var minimum);
+        ClosestCollision(point,radius,col,out var closest,out var minimum,bodyScale);
         var delta=point-closest;float length=delta.magnitude;
         if(length>=minimum)return point;
         // Resolve a coincident point in the local outward direction.
         var normal=length>1e-6f?delta/length:col.bone.TransformDirection(Vector3.forward);
         return closest+normal*minimum;
     }
-    static void ClosestCollision(Vector3 point,float radius,BodyCollider col,out Vector3 closest,out float minimum)
+    static void ClosestCollision(Vector3 point,float radius,BodyCollider col,out Vector3 closest,out float minimum,float bodyScale=1f)
     {
         var ab=col.b-col.a;
         float t=ab.sqrMagnitude>1e-10f?Mathf.Clamp01(Vector3.Dot(point-col.a,ab)/ab.sqrMagnitude):.5f;
         closest=col.a+ab*t;
-        float bodyRadius=Mathf.Lerp(col.ra,col.rb,t);
+        float bodyRadius=Mathf.Lerp(col.ra,col.rb,t)*bodyScale;
         if(col.width>1e-6f)
         {
             var delta=point-closest;var stretched=delta+col.side*(Vector3.Dot(delta,col.side)*(bodyRadius/col.width-1));

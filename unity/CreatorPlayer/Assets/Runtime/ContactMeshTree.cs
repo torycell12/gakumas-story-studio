@@ -12,19 +12,20 @@ internal sealed class ContactMeshTree
     struct Witness {public ContactMeshTree target;public int moving,fixedFace;}
     readonly Witness[] witnesses=new Witness[4];
     int witnessCursor;
-    struct Node {public int start,count,left,right;public float loX,loY,loZ,hiX,hiY,hiZ,wMin,wMax;}
+    struct Node {public int start,count,left,right;public float loX,loY,loZ,hiX,hiY,hiZ,wMin,wMax,pMin,pMax;}
     readonly Face[] faces;
     readonly Node[] nodes;
     readonly Vector3[] points;
-    readonly float[] weights;
+    readonly float[] weights,progress;
     readonly int[] source;
     int[] stackA=new int[128],stackB=new int[128];
     int allocated;
-    internal ContactMeshTree(IList<int> indices,IList<Vector3> bind,float[] mobility=null)
+    internal ContactMeshTree(IList<int> indices,IList<Vector3> bind,float[] mobility=null,float[] strandProgress=null)
     {
         source=indices.Distinct().ToArray();var remap=new int[bind.Count];
         points=new Vector3[source.Length];weights=new float[source.Length];
-        for(int i=0;i<source.Length;i++){int id=source[i];remap[id]=i;points[i]=bind[id];weights[i]=mobility==null?0:mobility[id];}
+        if(strandProgress!=null)progress=new float[source.Length];
+        for(int i=0;i<source.Length;i++){int id=source[i];remap[id]=i;points[i]=bind[id];weights[i]=mobility==null?0:mobility[id];if(progress!=null)progress[i]=strandProgress[id];}
         faces=new Face[indices.Count/3];nodes=new Node[Math.Max(1,2*Mathf.NextPowerOfTwo((faces.Length+5)/6)-1)];
         for(int i=0;i<faces.Length;i++)
         {
@@ -35,7 +36,7 @@ internal sealed class ContactMeshTree
     }
     int Split(int start,int count)
     {
-        int id=allocated++;var node=new Node{start=start,count=count,left=-1,right=-1,wMin=1};
+        int id=allocated++;var node=new Node{start=start,count=count,left=-1,right=-1,wMin=1,pMin=1};
         if(count>6)
         {
             var lo=faces[start].centroid;var hi=lo;
@@ -44,11 +45,17 @@ internal sealed class ContactMeshTree
             Array.Sort(faces,start,count,Comparer<Face>.Create((a,b)=>a.centroid[axis].CompareTo(b.centroid[axis])));
             node.left=Split(start,count/2);node.right=Split(start+count/2,count-count/2);
             node.wMin=Mathf.Min(nodes[node.left].wMin,nodes[node.right].wMin);node.wMax=Mathf.Max(nodes[node.left].wMax,nodes[node.right].wMax);
+            node.pMin=Mathf.Min(nodes[node.left].pMin,nodes[node.right].pMin);node.pMax=Mathf.Max(nodes[node.left].pMax,nodes[node.right].pMax);
         }
         else for(int i=start;i<start+count;i++)
         {
             var f=faces[i];node.wMin=Mathf.Min(node.wMin,Mathf.Min(weights[f.a],Mathf.Min(weights[f.b],weights[f.c])));
             node.wMax=Mathf.Max(node.wMax,Mathf.Max(weights[f.a],Mathf.Max(weights[f.b],weights[f.c])));
+            if(progress!=null)
+            {
+                node.pMin=Mathf.Min(node.pMin,Mathf.Min(progress[f.a],Mathf.Min(progress[f.b],progress[f.c])));
+                node.pMax=Mathf.Max(node.pMax,Mathf.Max(progress[f.a],Mathf.Max(progress[f.b],progress[f.c])));
+            }
         }
         nodes[id]=node;return id;
     }
@@ -91,39 +98,18 @@ internal sealed class ContactMeshTree
             n.loX=nloX;n.loY=nloY;n.loZ=nloZ;n.hiX=nhiX;n.hiY=nhiY;n.hiZ=nhiZ;
         }
     }
-    internal bool Crosses(ContactMeshTree target,Vector3 move)
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    float AttenuatedWeight(int vertex,float startU,float ramp)
     {
-        if(allocated==0 || target.allocated==0)return false;
-        // Keep one witness per recent target (obstacles, hands, facialSkin) so targets never evict each other.
-        for(int i=0;i<witnesses.Length;i++)
-        {
-            ref var w=ref witnesses[i];
-            if(w.target!=target || w.moving<0)continue;
-            var f=faces[w.moving];var g=target.faces[w.fixedFace];
-            float wa=weights[f.a],wb=weights[f.b],wc=weights[f.c];
-            var pa=points[f.a];var pb=points[f.b];var pc=points[f.c];
-            var ga=target.points[g.a];var gb=target.points[g.b];var gc=target.points[g.c];
-            if(Cuts(pa.x+move.x*wa,pa.y+move.y*wa,pa.z+move.z*wa,
-                    pb.x+move.x*wb,pb.y+move.y*wb,pb.z+move.z*wb,
-                    pc.x+move.x*wc,pc.y+move.y*wc,pc.z+move.z*wc,
-                    ga.x,ga.y,ga.z,gb.x,gb.y,gb.z,gc.x,gc.y,gc.z))
-                return true;
-            break;
-        }
-        return VisitIter(target,move);
+        float w=weights[vertex];
+        if(startU<=0f || progress==null)return w;
+        float t=Mathf.Clamp01((progress[vertex]-startU)/ramp);
+        return w*(t*t*(3f-2f*t));
     }
-    void RecordWitness(ContactMeshTree target,int moving,int fixedFace)
+    internal float MinContactProgress(ContactMeshTree target)
     {
-        for(int i=0;i<witnesses.Length;i++)if(witnesses[i].target==target){witnesses[i].moving=moving;witnesses[i].fixedFace=fixedFace;return;}
-        for(int i=0;i<witnesses.Length;i++)if(witnesses[i].target==null){witnesses[i]=new Witness{target=target,moving=moving,fixedFace=fixedFace};return;}
-        witnesses[witnessCursor]=new Witness{target=target,moving=moving,fixedFace=fixedFace};
-        witnessCursor=(witnessCursor+1)%witnesses.Length;
-    }
-    bool VisitIter(ContactMeshTree target,Vector3 move)
-    {
-        float mx=move.x,my=move.y,mz=move.z;
-        float negX=mx<0?mx:0,negY=my<0?my:0,negZ=mz<0?mz:0;
-        float posX=mx>0?mx:0,posY=my>0?my:0,posZ=mz>0?mz:0;
+        if(allocated==0 || target.allocated==0 || progress==null)return 2f;
+        float best=2f;
         var tNodes=target.nodes;var tFaces=target.faces;var tPoints=target.points;
         int sp=0;stackA[sp]=0;stackB[sp]=0;sp++;
         while(sp>0)
@@ -131,9 +117,7 @@ internal sealed class ContactMeshTree
             sp--;
             int i=stackA[sp],j=stackB[sp];
             ref var a=ref nodes[i];ref var b=ref tNodes[j];
-            if(a.loX+negX*a.wMax+posX*a.wMin>b.hiX || a.hiX+posX*a.wMax+negX*a.wMin<b.loX ||
-               a.loY+negY*a.wMax+posY*a.wMin>b.hiY || a.hiY+posY*a.wMax+negY*a.wMin<b.loY ||
-               a.loZ+negZ*a.wMax+posZ*a.wMin>b.hiZ || a.hiZ+posZ*a.wMax+negZ*a.wMin<b.loZ)continue;
+            if(a.pMin>=best || a.loX>b.hiX || a.hiX<b.loX || a.loY>b.hiY || a.hiY<b.loY || a.loZ>b.hiZ || a.hiZ<b.loZ)continue;
             if(b.left>=0 && (a.left<0 || b.count>a.count))
             {
                 if(sp+2>stackA.Length){Array.Resize(ref stackA,stackA.Length*2);Array.Resize(ref stackB,stackB.Length*2);}
@@ -153,7 +137,97 @@ internal sealed class ContactMeshTree
             for(int k=a.start;k<a.start+a.count;k++)
             {
                 ref var f=ref faces[k];
-                float wa=weights[f.a],wb=weights[f.b],wc=weights[f.c];
+                float fp=Mathf.Min(progress[f.a],Mathf.Min(progress[f.b],progress[f.c]));
+                if(fp>=best)continue;
+                if(f.loX>bhiX || f.hiX<bloX || f.loY>bhiY || f.hiY<bloY || f.loZ>bhiZ || f.hiZ<bloZ)continue;
+                var va=points[f.a];var vb=points[f.b];var vc=points[f.c];
+                for(int l=bStart;l<bEnd;l++)
+                {
+                    ref var g=ref tFaces[l];
+                    if(f.loX>g.hiX || f.hiX<g.loX || f.loY>g.hiY || f.hiY<g.loY || f.loZ>g.hiZ || f.hiZ<g.loZ)continue;
+                    var ga=tPoints[g.a];var gb=tPoints[g.b];var gc=tPoints[g.c];
+                    if(Cuts(va.x,va.y,va.z,vb.x,vb.y,vb.z,vc.x,vc.y,vc.z,ga.x,ga.y,ga.z,gb.x,gb.y,gb.z,gc.x,gc.y,gc.z))
+                    {
+                        best=fp;break;
+                    }
+                }
+            }
+        }
+        return best;
+    }
+    internal bool Crosses(ContactMeshTree target,Vector3 move,float startU=-1f,float ramp=.24f)
+    {
+        if(allocated==0 || target.allocated==0)return false;
+        bool clipped=startU>0f && progress!=null;
+        // Keep one witness per recent target (obstacles, hands, facialSkin) so targets never evict each other.
+        for(int i=0;i<witnesses.Length;i++)
+        {
+            ref var w=ref witnesses[i];
+            if(w.target!=target || w.moving<0)continue;
+            var f=faces[w.moving];var g=target.faces[w.fixedFace];
+            if(clipped && Mathf.Max(progress[f.a],Mathf.Max(progress[f.b],progress[f.c]))<=startU)break;
+            float wa=clipped?AttenuatedWeight(f.a,startU,ramp):weights[f.a];
+            float wb=clipped?AttenuatedWeight(f.b,startU,ramp):weights[f.b];
+            float wc=clipped?AttenuatedWeight(f.c,startU,ramp):weights[f.c];
+            var pa=points[f.a];var pb=points[f.b];var pc=points[f.c];
+            var ga=target.points[g.a];var gb=target.points[g.b];var gc=target.points[g.c];
+            if(Cuts(pa.x+move.x*wa,pa.y+move.y*wa,pa.z+move.z*wa,
+                    pb.x+move.x*wb,pb.y+move.y*wb,pb.z+move.z*wb,
+                    pc.x+move.x*wc,pc.y+move.y*wc,pc.z+move.z*wc,
+                    ga.x,ga.y,ga.z,gb.x,gb.y,gb.z,gc.x,gc.y,gc.z))
+                return true;
+            break;
+        }
+        return VisitIter(target,move,clipped?startU:-1f,ramp);
+    }
+    void RecordWitness(ContactMeshTree target,int moving,int fixedFace)
+    {
+        for(int i=0;i<witnesses.Length;i++)if(witnesses[i].target==target){witnesses[i].moving=moving;witnesses[i].fixedFace=fixedFace;return;}
+        for(int i=0;i<witnesses.Length;i++)if(witnesses[i].target==null){witnesses[i]=new Witness{target=target,moving=moving,fixedFace=fixedFace};return;}
+        witnesses[witnessCursor]=new Witness{target=target,moving=moving,fixedFace=fixedFace};
+        witnessCursor=(witnessCursor+1)%witnesses.Length;
+    }
+    bool VisitIter(ContactMeshTree target,Vector3 move,float startU,float ramp)
+    {
+        bool clipped=startU>0f && progress!=null;
+        float mx=move.x,my=move.y,mz=move.z;
+        float negX=mx<0?mx:0,negY=my<0?my:0,negZ=mz<0?mz:0;
+        float posX=mx>0?mx:0,posY=my>0?my:0,posZ=mz>0?mz:0;
+        var tNodes=target.nodes;var tFaces=target.faces;var tPoints=target.points;
+        int sp=0;stackA[sp]=0;stackB[sp]=0;sp++;
+        while(sp>0)
+        {
+            sp--;
+            int i=stackA[sp],j=stackB[sp];
+            ref var a=ref nodes[i];ref var b=ref tNodes[j];
+            if(clipped && a.pMax<=startU)continue;
+            float wMin=clipped?0f:a.wMin;
+            if(a.loX+negX*a.wMax+posX*wMin>b.hiX || a.hiX+posX*a.wMax+negX*wMin<b.loX ||
+               a.loY+negY*a.wMax+posY*wMin>b.hiY || a.hiY+posY*a.wMax+negY*wMin<b.loY ||
+               a.loZ+negZ*a.wMax+posZ*wMin>b.hiZ || a.hiZ+posZ*a.wMax+negZ*wMin<b.loZ)continue;
+            if(b.left>=0 && (a.left<0 || b.count>a.count))
+            {
+                if(sp+2>stackA.Length){Array.Resize(ref stackA,stackA.Length*2);Array.Resize(ref stackB,stackB.Length*2);}
+                stackA[sp]=i;stackB[sp]=b.right;sp++;
+                stackA[sp]=i;stackB[sp]=b.left;sp++;
+                continue;
+            }
+            if(a.left>=0)
+            {
+                if(sp+2>stackA.Length){Array.Resize(ref stackA,stackA.Length*2);Array.Resize(ref stackB,stackB.Length*2);}
+                stackA[sp]=a.right;stackB[sp]=j;sp++;
+                stackA[sp]=a.left;stackB[sp]=j;sp++;
+                continue;
+            }
+            float bloX=b.loX,bloY=b.loY,bloZ=b.loZ,bhiX=b.hiX,bhiY=b.hiY,bhiZ=b.hiZ;
+            int bStart=b.start,bEnd=bStart+b.count;
+            for(int k=a.start;k<a.start+a.count;k++)
+            {
+                ref var f=ref faces[k];
+                if(clipped && Mathf.Max(progress[f.a],Mathf.Max(progress[f.b],progress[f.c]))<=startU)continue;
+                float wa=clipped?AttenuatedWeight(f.a,startU,ramp):weights[f.a];
+                float wb=clipped?AttenuatedWeight(f.b,startU,ramp):weights[f.b];
+                float wc=clipped?AttenuatedWeight(f.c,startU,ramp):weights[f.c];
                 var va=points[f.a];var vb=points[f.b];var vc=points[f.c];
                 float px=va.x+mx*wa,py=va.y+my*wa,pz=va.z+mz*wa;
                 float qx=vb.x+mx*wb,qy=vb.y+my*wb,qz=vb.z+mz*wb;
