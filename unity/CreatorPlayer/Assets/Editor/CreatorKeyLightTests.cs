@@ -45,13 +45,31 @@ public static class CreatorKeyLightTests {
    // Seeking backwards still evaluates earlier segment deterministically
    near(CreatorLinearRendering.EvaluateKeyLight(parsed,fallback,cam.transform,1.0,sorted),new Vector3(0.2f,0.8f,0.5f),"seek backwards determinism");
 
-   // 3. Invalid segments rejected
+   // 3. Intensity: top-level default, inheritance and smooth transition.
+   check(Mathf.Approximately(CreatorLinearRendering.EvaluateKeyLightIntensity(legacy,5),1f),"missing intensity defaults to 1");
+   var lit=JsonUtility.FromJson<CreatorRenderSettings>("{\"saturation\":20,\"contrast\":10,\"skinSaturation\":1.2,\"keyLight\":{\"direction\":[0,1,0],\"intensity\":0.8,\"segments\":["
+    +"{\"from\":5,\"intensity\":1.0,\"transition\":2},{\"from\":10,\"direction\":[0,0.8,-0.5]}]}}");
+   lit.Validate();
+   check(Mathf.Approximately(CreatorLinearRendering.EvaluateKeyLightIntensity(lit,1),.8f),"top-level intensity");
+   float midK=CreatorLinearRendering.EvaluateKeyLightIntensity(lit,6);
+   check(midK>.8f&&midK<1f,"intensity transition midway "+midK);
+   check(Mathf.Approximately(CreatorLinearRendering.EvaluateKeyLightIntensity(lit,8),1f),"intensity settled");
+   check(Mathf.Approximately(CreatorLinearRendering.EvaluateKeyLightIntensity(lit,12),1f),"segment without intensity inherits previous");
+   check(lit.saturation==20&&lit.contrast==10&&Mathf.Approximately(lit.skinSaturation,1.2f),"color fields parsed");
+   check(Mathf.Approximately(new CreatorRenderSettings().skinSaturation,1f),"skin saturation default 1");
+
+   // 4. Invalid segments rejected
    foreach(var bad in new[]{
     "{\"keyLight\":{\"direction\":[0,0,0]}}",
     "{\"keyLight\":{\"segments\":[{\"from\":-1,\"direction\":[0,1,0]}]}}",
     "{\"keyLight\":{\"segments\":[{\"from\":2,\"direction\":[1,0]}]}}",
     "{\"keyLight\":{\"segments\":[{\"from\":2,\"direction\":[0,0,0]}]}}",
-    "{\"keyLight\":{\"segments\":[{\"from\":2,\"transition\":-0.5,\"direction\":[0,1,0]}]}}"
+    "{\"keyLight\":{\"segments\":[{\"from\":2,\"transition\":-0.5,\"direction\":[0,1,0]}]}}",
+    "{\"keyLight\":{\"intensity\":5}}",
+    "{\"keyLight\":{\"segments\":[{\"from\":2,\"intensity\":-1}]}}",
+    "{\"saturation\":150}",
+    "{\"contrast\":-101}",
+    "{\"skinSaturation\":3}"
    }){
     bool threw=false;
     try{JsonUtility.FromJson<CreatorRenderSettings>(bad).Validate();}catch(Exception){threw=true;}

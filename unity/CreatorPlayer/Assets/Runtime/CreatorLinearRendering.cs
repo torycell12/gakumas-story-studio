@@ -29,6 +29,8 @@ public sealed class CreatorLinearRendering : IDisposable {
     // 皮肤主光：matcap 方向向量。followCamera 打开时每帧乘相机旋转，人物相对光角恒定。
     Vector3 keyLightBase=new Vector3(.2f,.8f,.5f);
     bool keyLightBaseReady;
+    // Player 启动时写入的皮肤主光颜色（含 CREATOR_MATCAP_COLOR 覆盖），强度在其上相乘。
+    Color keyLightColorBase=Color.white;
     // Diagnostic only: the actor reads Shader globals that this class never refreshes, so a
     // lighting change can only come from elsewhere. Dump every candidate in one line.
     public string Diagnostics {
@@ -45,6 +47,7 @@ public sealed class CreatorLinearRendering : IDisposable {
     }
     public CreatorLinearRendering(Camera camera,CreatorSceneLightingFeature feature,Light fallbackLight,AssetBundle shaders) {
         this.camera=camera;sceneFeature=feature;this.fallbackLight=fallbackLight;
+        var startColor=Shader.GetGlobalColor("_MatCapLightColor");if(startColor.r>0||startColor.g>0||startColor.b>0)keyLightColorBase=startColor;
         if(fallbackLight){defaultFallbackRotation=fallbackLight.transform.rotation;defaultFallbackColor=fallbackLight.color;defaultFallbackIntensity=fallbackLight.intensity;}
         else{defaultFallbackRotation=Quaternion.identity;defaultFallbackColor=Color.white;defaultFallbackIntensity=1f;}
         ConfigureCamera(camera);
@@ -121,6 +124,8 @@ public sealed class CreatorLinearRendering : IDisposable {
         sceneFeature.ssrDistance=settings.ssrDistance;sceneFeature.ssrThickness=settings.ssrThickness;sceneFeature.ssrQuality=settings.ssrQuality;
         tone.mode.Override(settings.tonemapping==2?TonemappingMode.ACES:TonemappingMode.Neutral);
         bloom.intensity.Override(settings.bloomIntensity);bloom.threshold.Override(settings.bloomThreshold);colorAdjustments.postExposure.Override(settings.exposure);
+        colorAdjustments.saturation.Override(settings.saturation);colorAdjustments.contrast.Override(settings.contrast);
+        Shader.SetGlobalFloat("_SkinSaturation",settings.skinSaturation);
         UpdateBackground(is2D,sceneVisible);
     }
     void ApplyFallbackLight(){
@@ -218,10 +223,27 @@ public sealed class CreatorLinearRendering : IDisposable {
         return EvaluateKeyLight(settings,keyLightBase,camera?camera.transform:null,time,keyLightOrderedSegments);
     }
     public void SyncKeyLight()=>SyncKeyLight(keyLightTime);
+    public static float EvaluateKeyLightIntensity(CreatorRenderSettings settings,double time,CreatorKeyLightSegment[] orderedSegments=null){
+        var kl=settings?.keyLight;
+        float last=kl!=null&&kl.intensity>0?kl.intensity:1f,current=last;
+        var segments=orderedSegments??SortKeyLightSegments(kl?.segments);
+        if(segments==null)return current;
+        foreach(var seg in segments){
+            if(time<seg.from)break;
+            float target=seg.intensity>0?seg.intensity:last;
+            current=seg.transition>0f&&time<seg.from+seg.transition
+                ?Mathf.Lerp(current,target,Mathf.SmoothStep(0f,1f,(float)((time-seg.from)/seg.transition)))
+                :target;
+            last=target;
+        }
+        return current;
+    }
     public void SyncKeyLight(double time){
         SetKeyLightTime(time);
         var v=ResolveKeyLight(keyLightTime);
         Shader.SetGlobalVector("_MatCapMainLight",new Vector4(v.x,v.y,v.z,1));
+        var k=EvaluateKeyLightIntensity(settings,keyLightTime,keyLightOrderedSegments);
+        Shader.SetGlobalColor("_MatCapLightColor",new Color(keyLightColorBase.r*k,keyLightColorBase.g*k,keyLightColorBase.b*k,keyLightColorBase.a));
     }
     public static Texture2D ReadDisplay(RenderTexture rt, bool gpuColor=false) {
         var old=RenderTexture.active;

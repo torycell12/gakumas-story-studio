@@ -131,21 +131,28 @@ test('控制入口应用 AA 与导出设置后重绘，非法输入不修改工�
 test('皮肤主光支持按时间分段与过渡，保持旧版单值工程兼容并拒绝损坏参数',async()=>{
  const legacy=settings.normalize({keyLight:{direction:[0.1,0.9,0.3],followCamera:true}});
  assert.deepEqual(legacy.keyLight,{direction:[0.1,0.9,0.3],followCamera:true});
- assert.deepEqual(settings.evaluateKeyLight(legacy.keyLight,15),{direction:[0.1,0.9,0.3],followCamera:true});
+ assert.deepEqual(settings.evaluateKeyLight(legacy.keyLight,15),{direction:[0.1,0.9,0.3],followCamera:true,intensity:1});
 
  const timed=settings.normalize({
+  saturation:18,
+  contrast:12,
+  skinSaturation:1.25,
   keyLight:{
    direction:[0.2,0.8,0.5],
    followCamera:false,
+   intensity:0.8,
    segments:[
-    {from:12.5,direction:[-0.4,0.7,0.5],followCamera:true,transition:0.8},
+    {from:12.5,direction:[-0.4,0.7,0.5],followCamera:true,intensity:1.15,transition:0.8},
     {from:4,followCamera:true},
    ],
   },
  });
- assert.deepEqual(settings.evaluateKeyLight(timed.keyLight,1),{direction:[0.2,0.8,0.5],followCamera:false});
- assert.deepEqual(settings.evaluateKeyLight(timed.keyLight,6),{direction:[0.2,0.8,0.5],followCamera:true});
- assert.deepEqual(settings.evaluateKeyLight(timed.keyLight,14),{direction:[-0.4,0.7,0.5],followCamera:true});
+ assert.equal(timed.saturation,18);
+ assert.equal(timed.contrast,12);
+ assert.equal(timed.skinSaturation,1.25);
+ assert.deepEqual(settings.evaluateKeyLight(timed.keyLight,1),{direction:[0.2,0.8,0.5],followCamera:false,intensity:0.8});
+ assert.deepEqual(settings.evaluateKeyLight(timed.keyLight,6),{direction:[0.2,0.8,0.5],followCamera:true,intensity:0.8});
+ assert.deepEqual(settings.evaluateKeyLight(timed.keyLight,14),{direction:[-0.4,0.7,0.5],followCamera:true,intensity:1.15});
 
  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'gss-keylight-settings-')),file=path.join(dir,'project.json');
  try{
@@ -160,10 +167,13 @@ test('皮肤主光支持按时间分段与过渡，保持旧版单值工程兼�
   {keyLight:{direction:[1,0]}},
   {keyLight:{direction:[1.5,0,0]}},
   {keyLight:{followCamera:'yes'}},
+  {keyLight:{intensity:0}},
+  {keyLight:{intensity:4}},
   {keyLight:{segments:'bad'}},
   {keyLight:{segments:[{from:-1,direction:[0,1,0]}]}},
   {keyLight:{segments:[{from:2,transition:-0.5,direction:[0,1,0]}]}},
   {keyLight:{segments:[{from:2,direction:[0,0,0]}]}},
+  {keyLight:{segments:[{from:2,intensity:-1}]}},
  ])assert.throws(()=>store.validate(project(bad)),/主光/);
 });
 
