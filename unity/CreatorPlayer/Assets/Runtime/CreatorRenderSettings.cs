@@ -1,10 +1,20 @@
 using System;
 
+[Serializable]
+public sealed class CreatorKeyLightSegment {
+    public float from;
+    public float[] direction;
+    public bool followCamera;
+    public float transition;
+}
+
 // 皮肤 matcap 主光。direction 是方向向量（不是世界里的灯），followCamera 让光跟着相机旋转。
+// segments 为可选的时间轴分段（按 from 秒升序生效，支持 transition 秒平滑插值）。
 [Serializable]
 public sealed class CreatorKeyLight {
     public float[] direction;
     public bool followCamera;
+    public CreatorKeyLightSegment[] segments;
 }
 
 [Serializable]
@@ -23,12 +33,22 @@ public sealed class CreatorRenderSettings {
     public CreatorKeyLight keyLight;
     static bool Range(float v,float lo,float hi)=>!float.IsNaN(v)&&!float.IsInfinity(v)&&v>=lo&&v<=hi;
     static bool VectorOk(float[] v,int len,float lo,float hi)=>v==null||(v.Length==len&&Array.TrueForAll(v,x=>Range(x,lo,hi)));
+    static bool KeyLightDirectionOk(float[] direction){
+        if(direction==null||direction.Length==0)return true;
+        if(direction.Length!=3)return false;
+        foreach(var v in direction)if(!Range(v,-1.01f,1.01f))return false;
+        return !(direction[0]==0&&direction[1]==0&&direction[2]==0);
+    }
     static bool KeyLightOk(CreatorKeyLight k){
         if(k==null)return true;
-        if(k.direction==null)return true;
-        if(k.direction.Length!=3)return false;
-        foreach(var v in k.direction)if(!Range(v,-1.01f,1.01f))return false;
-        return !(k.direction[0]==0&&k.direction[1]==0&&k.direction[2]==0);
+        if(!KeyLightDirectionOk(k.direction))return false;
+        if(k.segments==null)return true;
+        foreach(var seg in k.segments){
+            if(seg==null)return false;
+            if(!Range(seg.from,0f,36000f)||!Range(seg.transition,0f,3600f))return false;
+            if(!KeyLightDirectionOk(seg.direction))return false;
+        }
+        return true;
     }
     public void Validate(){
         if(!Range(eyeHighlight,0,3)||!Range(directLight,0,3)||!Range(indirectLight,0,3)||!Range(emission,0,3)||!Range(aoStrength,0,1)||!Range(aoRadius,.05f,2)||!Range(reflectionIntensity,0,2)||!Range(reflectionSmoothness,0,.99f)||!Range(ssrDistance,1,100)||!Range(ssrThickness,.01f,1)||ssrQuality<0||ssrQuality>2||tonemapping<0||tonemapping>2||antialiasing<0||antialiasing>6||!Range(exposure,-4,4)||!Range(bloomIntensity,0,2)||!Range(bloomThreshold,0,5)||!Range(mainLightIntensity,0,20)||!(VectorOk(mainLightRotation,3,-3600,3600)||VectorOk(mainLightRotation,4,-1.01f,1.01f))||!VectorOk(mainLightColor,3,0,10)||!KeyLightOk(keyLight))throw new Exception("渲染参数无效");

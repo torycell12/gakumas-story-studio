@@ -110,7 +110,7 @@ public sealed class CreatorLinearRendering : IDisposable {
         sceneFeature.SetActive(true);Apply(settings);
     }
     public void Apply(CreatorRenderSettings value){
-        value.Validate();settings=value;ConfigureCamera(camera,settings);
+        value.Validate();settings=value;keyLightCachedSource=null;keyLightOrderedSegments=null;ConfigureCamera(camera,settings);
         sceneFeature.directStrength=(sceneLight?sceneLight.intensity:0)*settings.directLight;
         sceneFeature.indirectScale=settings.indirectLight;sceneFeature.emissionScale=settings.emission;
         SceneNativeLighting.SetLightmapScale(settings.indirectLight);
@@ -154,15 +154,73 @@ public sealed class CreatorLinearRendering : IDisposable {
     // The actor is lit by a matcap direction, not by a scene light, and it always turns to face the
     // camera. A world-fixed direction therefore changes the shading whenever the rig rotates; following
     // the camera keeps the angle between actor and key constant for the whole film.
-    void RefreshKeyLightBase(){
-        var d=settings.keyLight?.direction;
-        if(d!=null&&d.Length==3)keyLightBase=new Vector3(d[0],d[1],d[2]);
-        else if(!keyLightBaseReady){var g=Shader.GetGlobalVector("_MatCapMainLight");keyLightBase=new Vector3(g.x,g.y,g.z);}
-        keyLightBaseReady=true;
+    double keyLightTime;
+    CreatorKeyLight keyLightCachedSource;
+    CreatorKeyLightSegment[] keyLightOrderedSegments;
+    public void SetKeyLightTime(double time){
+        keyLightTime=double.IsNaN(time)||double.IsInfinity(time)||time<0?0:time;
     }
-    public void SyncKeyLight(){
+    public static CreatorKeyLightSegment[] SortKeyLightSegments(CreatorKeyLightSegment[] raw){
+        if(raw==null||raw.Length==0)return null;
+        return raw.Select((seg,index)=>(seg,index))
+            .OrderBy(item=>item.seg.from)
+            .ThenBy(item=>item.index)
+            .Select(item=>item.seg)
+            .ToArray();
+    }
+    void RefreshKeyLightBase(){
+        if(!keyLightBaseReady){
+            var g=Shader.GetGlobalVector("_MatCapMainLight");
+            if(g.x!=0||g.y!=0||g.z!=0)keyLightBase=new Vector3(g.x,g.y,g.z);
+            keyLightBaseReady=true;
+        }
+        var kl=settings?.keyLight;
+        if(!ReferenceEquals(kl,keyLightCachedSource)){
+            keyLightCachedSource=kl;
+            keyLightOrderedSegments=SortKeyLightSegments(kl?.segments);
+        }
+    }
+    static Vector3 TransformKeyLight(Vector3 dir,bool follow,Transform cameraTransform){
+        return follow&&cameraTransform?cameraTransform.rotation*dir:dir;
+    }
+    public static Vector3 EvaluateKeyLight(CreatorRenderSettings settings,Vector3 defaultDirection,Transform cameraTransform,double time,CreatorKeyLightSegment[] orderedSegments=null){
+        var kl=settings?.keyLight;
+        Vector3 lastDir=kl?.direction!=null&&kl.direction.Length==3
+            ?new Vector3(kl.direction[0],kl.direction[1],kl.direction[2])
+            :defaultDirection;
+        bool lastFollow=kl!=null&&kl.followCamera;
+        Vector3 current=TransformKeyLight(lastDir,lastFollow,cameraTransform);
+        var segments=orderedSegments??SortKeyLightSegments(kl?.segments);
+        if(segments==null||segments.Length==0)return current;
+        for(int i=0;i<segments.Length;i++){
+            var seg=segments[i];
+            if(time<seg.from)break;
+            Vector3 nextDir=seg.direction!=null&&seg.direction.Length==3
+                ?new Vector3(seg.direction[0],seg.direction[1],seg.direction[2])
+                :lastDir;
+            bool nextFollow=seg.followCamera;
+            Vector3 target=TransformKeyLight(nextDir,nextFollow,cameraTransform);
+            if(seg.transition>0f&&time<seg.from+seg.transition){
+                float u=Mathf.SmoothStep(0f,1f,(float)((time-seg.from)/seg.transition));
+                current=current.sqrMagnitude>1e-8f&&target.sqrMagnitude>1e-8f
+                    ?Vector3.Slerp(current.normalized,target.normalized,u)*Mathf.Lerp(current.magnitude,target.magnitude,u)
+                    :Vector3.Lerp(current,target,u);
+            }else{
+                current=target;
+            }
+            lastDir=nextDir;
+            lastFollow=nextFollow;
+        }
+        return current;
+    }
+    public Vector3 ResolveKeyLight(double time){
         RefreshKeyLightBase();
-        var v=settings.keyLight!=null&&settings.keyLight.followCamera&&camera?camera.transform.rotation*keyLightBase:keyLightBase;
+        return EvaluateKeyLight(settings,keyLightBase,camera?camera.transform:null,time,keyLightOrderedSegments);
+    }
+    public void SyncKeyLight()=>SyncKeyLight(keyLightTime);
+    public void SyncKeyLight(double time){
+        SetKeyLightTime(time);
+        var v=ResolveKeyLight(keyLightTime);
         Shader.SetGlobalVector("_MatCapMainLight",new Vector4(v.x,v.y,v.z,1));
     }
     public static Texture2D ReadDisplay(RenderTexture rt, bool gpuColor=false) {

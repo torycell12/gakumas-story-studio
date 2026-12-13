@@ -127,3 +127,73 @@ test('控制入口应用 AA 与导出设置后重绘，非法输入不修改工�
  for(const patch of [{exportSupersampling:'2'},{exportSupersampling:4},{render:null},{render:{antialiasing:7}}])assert.throws(()=>context.apply({duration:30,fps:30,aspect:'16:9',...patch}));
  assert.equal(JSON.stringify(context.state),before);assert.equal(rendered,1);assert.equal(remembered,1);
 });
+
+test('皮肤主光支持按时间分段与过渡，保持旧版单值工程兼容并拒绝损坏参数',async()=>{
+ const legacy=settings.normalize({keyLight:{direction:[0.1,0.9,0.3],followCamera:true}});
+ assert.deepEqual(legacy.keyLight,{direction:[0.1,0.9,0.3],followCamera:true});
+ assert.deepEqual(settings.evaluateKeyLight(legacy.keyLight,15),{direction:[0.1,0.9,0.3],followCamera:true});
+
+ const timed=settings.normalize({
+  keyLight:{
+   direction:[0.2,0.8,0.5],
+   followCamera:false,
+   segments:[
+    {from:12.5,direction:[-0.4,0.7,0.5],followCamera:true,transition:0.8},
+    {from:4,followCamera:true},
+   ],
+  },
+ });
+ assert.deepEqual(settings.evaluateKeyLight(timed.keyLight,1),{direction:[0.2,0.8,0.5],followCamera:false});
+ assert.deepEqual(settings.evaluateKeyLight(timed.keyLight,6),{direction:[0.2,0.8,0.5],followCamera:true});
+ assert.deepEqual(settings.evaluateKeyLight(timed.keyLight,14),{direction:[-0.4,0.7,0.5],followCamera:true});
+
+ const dir=await fs.mkdtemp(path.join(os.tmpdir(),'gss-keylight-settings-')),file=path.join(dir,'project.json');
+ try{
+  const doc=project(timed);await store.writeNew(file,doc);
+  assert.deepEqual((await store.read(file)).doc,doc);
+ }finally{await fs.rm(dir,{recursive:true,force:true});}
+
+ for(const bad of [
+  {keyLight:null},
+  {keyLight:{}},
+  {keyLight:{direction:[0,0,0]}},
+  {keyLight:{direction:[1,0]}},
+  {keyLight:{direction:[1.5,0,0]}},
+  {keyLight:{followCamera:'yes'}},
+  {keyLight:{segments:'bad'}},
+  {keyLight:{segments:[{from:-1,direction:[0,1,0]}]}},
+  {keyLight:{segments:[{from:2,transition:-0.5,direction:[0,1,0]}]}},
+  {keyLight:{segments:[{from:2,direction:[0,0,0]}]}},
+ ])assert.throws(()=>store.validate(project(bad)),/主光/);
+});
+
+test('设置页可添加和编辑主光时间分段，重置画质默认值不丢失主光',async()=>{
+ const app=await fs.readFile(path.join(__dirname,'../../ui/app.js'),'utf8');
+ const source=app.match(/  function renderGlobalProperties\(\)\{[\s\S]*?(?=\n  function openProjectSettings)/)[0];
+ const nodes=new Map(),renderNodes=[],state=project(settings.normalize()).state,history=[];let synced=0;
+ state.current=8.5;Object.assign(state.globalSettings,{duration:30,fps:30,aspect:'16:9'});
+ nodes.set('#modal',{dataset:{settingsCurrent:'render'}});
+ const bySelector=new Map();
+ const container={dataset:{},contains:()=>false,querySelectorAll:selector=>selector==='[data-render-key]'?renderNodes:
+   selector==='input[name="physics-method"]'?[...nodes.values()].filter(n=>n.type==='radio'):(bySelector.get(selector)||[]),
+  set innerHTML(html){
+   this.html=html;renderNodes.length=0;bySelector.clear();
+   for(const match of html.matchAll(/<(input|select|button|output)\b([^>]*)>/g)){
+    const attrs=match[2],id=attrs.match(/\bid="([^"]+)"/)?.[1],key=attrs.match(/data-render-key="([^"]+)"/)?.[1];
+    const cls=attrs.match(/\bclass="([^"]+)"/)?.[1]||'',idx=attrs.match(/data-keylight-index="([^"]+)"/)?.[1];
+    const node={dataset:{renderKey:key,keylightIndex:idx},type:attrs.match(/type="([^"]+)"/)?.[1],value:attrs.match(/value="([^"]*)"/)?.[1],checked:/\bchecked\b/.test(attrs),disabled:/\bdisabled\b/.test(attrs)};
+    if(id)nodes.set('#'+id,node);if(key)renderNodes.push(node);
+    for(const name of cls.split(/\s+/).filter(Boolean)){const list=bySelector.get('.'+name)||[];list.push(node);bySelector.set('.'+name,list);}
+   }
+  }};nodes.set('#project-settings-content',container);
+ const context=vm.createContext({state,structuredClone,document:{activeElement:null},CreatorStory:require('../../ui/story-timeline'),CreatorRenderSettings:settings,$:selector=>nodes.get(selector)||null,globalSettingsSupported:true,renderSettingsSupported:true,physicsModesSupported:true,physicsAvailable:true,selectSettingsPage(){},copyState:()=>structuredClone(state),remember:before=>history.push(before),syncPlayer:()=>synced++,notify:message=>{throw Error(message);}});
+ vm.runInContext(source+';renderGlobalProperties();',context);
+ nodes.get('#keylight-add').onclick();
+ assert.equal(state.globalSettings.render.keyLight.segments.length,1);
+ assert.equal(state.globalSettings.render.keyLight.segments[0].from,8.5);
+ renderNodes.find(n=>n.dataset.renderKey==='exposure').onchange({target:{value:'1.2',type:'number'}});
+ assert.equal(state.globalSettings.render.exposure,1.2);
+ nodes.get('#reset-render-settings').onclick();
+ assert.equal(state.globalSettings.render.exposure,0);
+ assert.equal(state.globalSettings.render.keyLight.segments.length,1);
+});

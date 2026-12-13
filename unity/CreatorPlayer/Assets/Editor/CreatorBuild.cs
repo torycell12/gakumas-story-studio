@@ -22,6 +22,7 @@ public static class CreatorBuild {
    CreatorGazeTests.Run();
    CreatorQuartzTests.Run();
    CreatorExportQueueTests.Run();
+   CreatorKeyLightTests.Run();
    using(var fonts=new CreatorSubtitleFonts()){
     const string glyphs="燐羽あア";
     foreach(var id in new[]{"noto-sans","noto-serif","wenkai"}){
