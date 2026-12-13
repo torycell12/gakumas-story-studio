@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading.Tasks;
 using UnityEngine;
 
 // Preserve strand cross sections by distributing a common surface clearance along
@@ -16,6 +17,7 @@ internal sealed class HairBodyContact
     sealed class Strand
     {
         public Joint[] joints;
+        public readonly Vector3[] directions=new Vector3[32];
         public bool left,back;
         public Vector3 shift;
         public float maxOffset;
@@ -87,15 +89,16 @@ internal sealed class HairBodyContact
         mesh.GetVertices(faceVertices);
         facialSkin=new ContactMeshTree(indices,faceVertices);
     }
-    bool CrossesFace(int group,Vector3 shift)
+    void EnsureFace()
+    {
+        if(facialSkin==null || faceReady)return;
+        face.sharedMesh.GetVertices(faceVertices);
+        facialSkin.Refit(faceVertices,body.space.worldToLocalMatrix*face.transform.localToWorldMatrix);
+        faceReady=true;
+    }
+    bool CrossesFaceReady(int group,Vector3 shift)
     {
         if(facialSkin==null)return false;
-        if(!faceReady)
-        {
-            face.sharedMesh.GetVertices(faceVertices);
-            facialSkin.Refit(faceVertices,body.space.worldToLocalMatrix*face.transform.localToWorldMatrix);
-            faceReady=true;
-        }
         foreach(var skin in skins)if(skin.Crosses(group,facialSkin,shift))return true;
         return false;
     }
@@ -132,7 +135,18 @@ internal sealed class HairBodyContact
         var meshes=hair.GetComponentsInChildren<SkinnedMeshRenderer>(true).Where(s=>s.enabled && s.sharedMesh && s.sharedMesh.boneWeights.Length==s.sharedMesh.vertexCount);
         return new HairBodyContact(body,groups.ToArray(),meshes.Select(s=>new Skin(s,body.space,bindings,groups.Count)).ToArray());
     }
-    HairBodyContact(BodyContactSurface body,Strand[] strands,Skin[] skins){this.body=body;this.strands=strands;this.skins=skins;}
+    readonly Vector3[] pendingShifts;
+    readonly bool[] pendingNeedsSearch,pendingFastBlockedHands;
+    readonly bool?[] pendingClearAtRest;
+    readonly int[] pendingIds;
+    HairBodyContact(BodyContactSurface body,Strand[] strands,Skin[] skins)
+    {
+        this.body=body;this.strands=strands;this.skins=skins;
+        int n=strands.Length;
+        pendingShifts=new Vector3[n];pendingNeedsSearch=new bool[n];
+        pendingFastBlockedHands=new bool[n];pendingClearAtRest=new bool?[n];
+        pendingIds=new int[n];
+    }
     void Restore()
     {
         if(!applied)return;
@@ -148,52 +162,59 @@ internal sealed class HairBodyContact
             if(mesh.Crosses(group,body.obstacles,shift) || (includeHands && mesh.Crosses(group,body.hands,shift)))return true;
         return false;
     }
-    readonly Vector3[] directions=new Vector3[32];
-    Vector3 Clearance(int id,float dt,bool includeHands,out bool resolved)
+    bool BlockedCheck(int id,Vector3 shift,bool includeHands,ref bool? clearAtRest,ref bool blockedByHands)
     {
-        resolved=true;
-        // A correction for clothing or hands must keep a clear strand outside
-        // the displayed face. Some roots intentionally sit inside the scalp.
-        bool? clearAtRest=null;
-        bool EntersFace(Vector3 shift)
+        for(int s=0;s<skins.Length;s++)if(skins[s].Crosses(id,body.obstacles,shift))return true;
+        if(shift.sqrMagnitude!=0 && facialSkin!=null && (!clearAtRest.HasValue || clearAtRest.Value))
         {
-            if(shift.sqrMagnitude==0 || !CrossesFace(id,shift))return false;
-            if(!clearAtRest.HasValue)clearAtRest=!CrossesFace(id,Vector3.zero);
-            return clearAtRest.Value;
+            if(CrossesFaceReady(id,shift))
+            {
+                if(!clearAtRest.HasValue)clearAtRest=!CrossesFaceReady(id,Vector3.zero);
+                if(clearAtRest.Value)return true;
+            }
         }
-        bool Blocked(Vector3 shift)
-        {
-            return Hits(id,shift,includeHands) || EntersFace(shift);
-        }
+        if(includeHands)for(int s=0;s<skins.Length;s++)
+            if(skins[s].Crosses(id,body.hands,shift)){blockedByHands=true;return true;}
+        return false;
+    }
+    bool TryFastClearance(int id,float dt,bool includeHands,ref bool? clearAtRest,ref bool blockedByHands,out Vector3 shift)
+    {
         var strand=strands[id];var prior=dt>0?strand.shift:Vector3.zero;float last=prior.magnitude;
-        bool rawHit=Blocked(Vector3.zero);
-        if(!rawHit)
+        if(!BlockedCheck(id,Vector3.zero,includeHands,ref clearAtRest,ref blockedByHands))
         {
-            if(last<1e-5f)return Vector3.zero;
+            if(last<1e-5f){shift=Vector3.zero;return true;}
             var release=Vector3.MoveTowards(prior,Vector3.zero,dt*.40f);
-            if(!Blocked(release))return release;
-            if(!Blocked(prior))return prior;
+            if(!BlockedCheck(id,release,includeHands,ref clearAtRest,ref blockedByHands)){shift=release;return true;}
+            if(!BlockedCheck(id,prior,includeHands,ref clearAtRest,ref blockedByHands)){shift=prior;return true;}
         }
         if(last>.001f)
         {
             var reduced=Vector3.MoveTowards(prior,Vector3.zero,dt*.35f);
-            if(!Blocked(reduced))return reduced;
-            if(!Blocked(prior))return prior;
+            if(!BlockedCheck(id,reduced,includeHands,ref clearAtRest,ref blockedByHands)){shift=reduced;return true;}
+            if(!BlockedCheck(id,prior,includeHands,ref clearAtRest,ref blockedByHands)){shift=prior;return true;}
             var extended=prior.normalized*Mathf.Min(strand.maxOffset,last+.006f);
-            if(!Blocked(extended))return extended;
+            if(!BlockedCheck(id,extended,includeHands,ref clearAtRest,ref blockedByHands)){shift=extended;return true;}
         }
-        var front=body.Forward*(strand.back?-1:1);var outward=body.Right*(strand.left?-1:1);
-        var bend=body.BendNormal(strand.left);var up=Vector3.Cross(body.Forward,body.Right).normalized;
-        directions[0]=last>.001f?prior/last:bend;directions[1]=bend;directions[2]=-bend;
-        directions[3]=front;directions[4]=-front;directions[5]=outward;directions[6]=(outward+front).normalized;
-        directions[7]=(up+front).normalized;directions[8]=(outward+up).normalized;
+        shift=prior;
+        return false;
+    }
+    Vector3 SearchClearance(int id,float dt,bool includeHands,Vector3 forward,Vector3 right,Vector3 bend,ref bool? clearAtRest,ref bool blockedByHands,out bool resolved)
+    {
+        resolved=true;
+        var strand=strands[id];var prior=dt>0?strand.shift:Vector3.zero;float last=prior.magnitude;
+        var dirs=strand.directions;
+        var front=forward*(strand.back?-1:1);var outward=right*(strand.left?-1:1);
+        var up=Vector3.Cross(forward,right).normalized;
+        dirs[0]=last>.001f?prior/last:bend;dirs[1]=bend;dirs[2]=-bend;
+        dirs[3]=front;dirs[4]=-front;dirs[5]=outward;dirs[6]=(outward+front).normalized;
+        dirs[7]=(up+front).normalized;dirs[8]=(outward+up).normalized;
         int count=9;
         for(int y=-1;y<=1;y++)for(int z=-1;z<=1;z++)for(int x=-1;x<=1;x++)
         {
             if(x==0 && y==0 && z==0)continue;
             var dir=(x*outward+y*up+z*front).normalized;bool duplicate=false;
-            for(int k=0;k<count;k++)if(Vector3.Dot(directions[k],dir)>.995f){duplicate=true;break;}
-            if(!duplicate)directions[count++]=dir;
+            for(int k=0;k<count;k++)if(Vector3.Dot(dirs[k],dir)>.995f){duplicate=true;break;}
+            if(!duplicate)dirs[count++]=dir;
         }
         // Follow the previous contact around the moving cuff before considering
         // a different side. A shorter displacement from the raw pose can otherwise
@@ -202,8 +223,8 @@ internal sealed class HairBodyContact
         {
             for(float delta=.006f;delta<.126f;delta+=.008f)for(int i=0;i<count;i++)
             {
-                var candidate=Vector3.ClampMagnitude(prior+directions[i]*delta,strand.maxOffset);
-                if(!Blocked(candidate))return candidate;
+                var candidate=Vector3.ClampMagnitude(prior+dirs[i]*delta,strand.maxOffset);
+                if(!BlockedCheck(id,candidate,includeHands,ref clearAtRest,ref blockedByHands))return candidate;
             }
         }
         const float step=.012f;
@@ -212,17 +233,39 @@ internal sealed class HairBodyContact
             float r=Mathf.Min(radius,strand.maxOffset);
             for(int i=0;i<count;i++)
             {
-                var dir=directions[i];if(dir.sqrMagnitude<.5f || (i==1 && last<=.001f))continue;
-                if(Blocked(dir*r))continue;
+                var dir=dirs[i];if(dir.sqrMagnitude<.5f || (i==1 && last<=.001f))continue;
+                if(BlockedCheck(id,dir*r,includeHands,ref clearAtRest,ref blockedByHands))continue;
                 float low=Mathf.Max(0,r-step),high=r;
-                for(int j=0;j<3;j++){float mid=(low+high)*.5f;if(Blocked(dir*mid))low=mid;else high=mid;}
+                for(int j=0;j<3;j++){float mid=(low+high)*.5f;if(BlockedCheck(id,dir*mid,includeHands,ref clearAtRest,ref blockedByHands))low=mid;else high=mid;}
                 var result=dir*Mathf.Min(r,high+.0015f);
-                if(dt>0 && last>.001f){var smooth=Vector3.MoveTowards(prior,result,dt*.7f);if(!Blocked(smooth))return smooth;}
-                return Blocked(result)?dir*r:result;
+                if(dt>0 && last>.001f){var smooth=Vector3.MoveTowards(prior,result,dt*.7f);if(!BlockedCheck(id,smooth,includeHands,ref clearAtRest,ref blockedByHands))return smooth;}
+                return BlockedCheck(id,result,includeHands,ref clearAtRest,ref blockedByHands)?dir*r:result;
             }
         }
         resolved=false;
-        return EntersFace(prior)?Vector3.zero:prior;
+        if(prior.sqrMagnitude==0 || facialSkin==null)return prior;
+        if(clearAtRest.HasValue && !clearAtRest.Value)return prior;
+        if(CrossesFaceReady(id,prior))
+        {
+            if(!clearAtRest.HasValue)clearAtRest=!CrossesFaceReady(id,Vector3.zero);
+            if(clearAtRest.Value)return Vector3.zero;
+        }
+        return prior;
+    }
+    Vector3 SolveSlowStrand(int id,float dt,Vector3 forward,Vector3 right,Vector3 bend)
+    {
+        bool? clearAtRest=pendingClearAtRest[id];
+        bool blockedByHands=pendingFastBlockedHands[id];
+        var shift=SearchClearance(id,dt,true,forward,right,bend,ref clearAtRest,ref blockedByHands,out bool resolved);
+        // Fingers can enclose hair at its pinned root. If no displacement clears
+        // every finger, still keep the strand outside the sleeve and the body.
+        if(!resolved && blockedByHands && Hits(id,shift,false))
+        {
+            bool dummy=false;
+            if(!TryFastClearance(id,dt,false,ref clearAtRest,ref dummy,out shift))
+                shift=SearchClearance(id,dt,false,forward,right,bend,ref clearAtRest,ref dummy,out _);
+        }
+        return shift;
     }
     public void SetDisplay(bool enabled,int frame,double clock)
     {
@@ -231,15 +274,43 @@ internal sealed class HairBodyContact
         Restore();if(!Array.Exists(skins,s=>s.Visible) || !body.PrepareHair())return;
         faceReady=false;
         foreach(var mesh in skins)mesh.Collect();
+        if(facialSkin!=null)EnsureFace();
         bool continuous=lastTime>=0 && clock>lastTime && clock-lastTime<=.25;
+        float dt=continuous?(float)(clock-lastTime):0;
+        int pendingCount=0;
         for(int i=0;i<strands.Length;i++)
         {
-            var strand=strands[i];float dt=continuous?(float)(clock-lastTime):0;
-            var shift=Clearance(i,dt,true,out bool resolved);
-            // Fingers can enclose hair at its pinned root. If no displacement clears
-            // every finger, still keep the strand outside the sleeve and the body.
-            if(!resolved && Hits(i,shift,false))shift=Clearance(i,dt,false,out _);
-            strand.shift=shift;
+            bool? clearAtRest=null;bool blockedByHands=false;
+            if(TryFastClearance(i,dt,true,ref clearAtRest,ref blockedByHands,out var shift))
+            {
+                pendingNeedsSearch[i]=false;pendingShifts[i]=shift;
+            }
+            else
+            {
+                pendingNeedsSearch[i]=true;pendingClearAtRest[i]=clearAtRest;pendingFastBlockedHands[i]=blockedByHands;
+                pendingIds[pendingCount++]=i;
+            }
+        }
+        if(pendingCount>0)
+        {
+            var forward=body.Forward;var right=body.Right;
+            var bendLeft=body.BendNormal(true);var bendRight=body.BendNormal(false);
+            if(pendingCount==1)
+            {
+                int id=pendingIds[0];
+                pendingShifts[id]=SolveSlowStrand(id,dt,forward,right,strands[id].left?bendLeft:bendRight);
+            }
+            else
+            {
+                Parallel.For(0,pendingCount,p=>{
+                    int id=pendingIds[p];
+                    pendingShifts[id]=SolveSlowStrand(id,dt,forward,right,strands[id].left?bendLeft:bendRight);
+                });
+            }
+        }
+        for(int i=0;i<strands.Length;i++)
+        {
+            var strand=strands[i];strand.shift=pendingShifts[i];
             var move=body.space.TransformVector(strand.shift);
             foreach(var j in strand.joints){j.raw=j.bone.localPosition;if(j.increment>0)j.bone.position+=move*j.increment;j.displayed=j.bone.localPosition;}
         }

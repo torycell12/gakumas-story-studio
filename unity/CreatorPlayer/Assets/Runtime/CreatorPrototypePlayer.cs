@@ -78,6 +78,7 @@ public class CreatorPrototypePlayer : MonoBehaviour {
  // Diagnostic only (-creator-light-probe): the actor is shaded from Shader globals that nothing
  // in this project refreshes per scene, so print every candidate that could move them.
  void DumpLighting(string tag){
+  if(!lightProbe)return;
   try{
    System.Func<string,string> g=n=>{var v=Shader.GetGlobalVector(n);return string.Format(System.Globalization.CultureInfo.InvariantCulture,"({0:F3},{1:F3},{2:F3},{3:F3})",v.x,v.y,v.z,v.w);};
    var line=string.Format(System.Globalization.CultureInfo.InvariantCulture,
@@ -193,7 +194,7 @@ public class CreatorPrototypePlayer : MonoBehaviour {
    string dialogueDir=OptionalArg("-creator-dialogue-assets");if(!string.IsNullOrEmpty(dialogueDir)){dialogueBackground=LoadTexture(Path.Combine(dialogueDir,"message_bg.png"));dialogueFrame=LoadTexture(Path.Combine(dialogueDir,"frame_message_bg.png"));dialogueName=LoadTexture(Path.Combine(dialogueDir,"name_bg.png"));}
    // A/B probe only: keep normal sessions at 60; the hidden test process owns this override.
    bool uncappedProbe=Environment.GetEnvironmentVariable("CREATOR_TEST_INSTANCE")=="1"&&Environment.GetEnvironmentVariable("CREATOR_DIAGNOSTIC_UNCAPPED")=="1";
-   lightProbe=true;
+   lightProbe=Array.IndexOf(Environment.GetCommandLineArgs(),"-creator-light-probe")>=0;
    var plRot=OptionalArg("-creator-preview-light-rotate")??Environment.GetEnvironmentVariable("CREATOR_PREVIEW_ROT");
    if(!string.IsNullOrEmpty(plRot)){var p=plRot.Split(',');if(p.Length==3&&float.TryParse(p[0],System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture,out var rx)&&float.TryParse(p[1],System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture,out var ry)&&float.TryParse(p[2],System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture,out var rz))previewRotationOverride=Quaternion.Euler(rx,ry,rz);}
    previewOff=Array.IndexOf(Environment.GetCommandLineArgs(),"-creator-preview-light-off")>=0||Environment.GetEnvironmentVariable("CREATOR_PREVIEW_OFF")=="1";
@@ -853,7 +854,7 @@ w.result=JsonUtility.ToJson(new Reply{id=c.id,ok=true,gpuOutput=gpuVideoExport.O
   using(CreatorExportProfiler.Measure("storyUiMs"))storyEffects.Overlay(output,uiGraph.Render(width,height),"transition");return output;
  }
  void OnGUI(){bool measure=CreatorExportProfiler.PreviewEnabled&&Event.current.type==EventType.Repaint;long start=measure?CreatorExportProfiler.Stamp():0;try{DrawPreviewGUI();}finally{if(measure){CreatorExportProfiler.PreviewCount++;CreatorExportProfiler.PreviewMs+=CreatorExportProfiler.Elapsed(start);}}}
- void DrawPreviewGUI() {if(shotWorker)return;if(storyEffects!=null&&(composition!=null||storyEffects.Enabled)&&cameraObject&&body){if(Event.current.type==EventType.Repaint){try{storyEffects.Clear();var storyFrame=RenderStoryFrame(Screen.width,Screen.height,true);storyError=null;GUI.DrawTexture(new Rect(0,0,Screen.width,Screen.height),storyFrame,ScaleMode.StretchToFill,false);}catch(Exception e){if(storyError!=e.Message)Debug.LogException(e);storyError=e.Message;GUI.Label(new Rect(12,12,Screen.width-24,80),"画面效果预览失败："+e.Message);}}}else{screenMedia?.Draw();DrawDialogue();CreatorUIOverlay.Draw(uiRects);uiGraph?.Draw();}if(!maskHandles.Draw())screenMedia?.Handles(); }
+ void DrawPreviewGUI() {if(shotWorker)return;if(gpuVideoExport!=null){GUI.Label(new Rect(12,12,Screen.width-24,32),"正在 GPU 导出视频，预览已暂停以加速渲染…");return;}if(storyEffects!=null&&(composition!=null||storyEffects.Enabled)&&cameraObject&&body){if(Event.current.type==EventType.Repaint){try{storyEffects.Clear();var storyFrame=RenderStoryFrame(Screen.width,Screen.height,true);storyError=null;GUI.DrawTexture(new Rect(0,0,Screen.width,Screen.height),storyFrame,ScaleMode.StretchToFill,false);}catch(Exception e){if(storyError!=e.Message)Debug.LogException(e);storyError=e.Message;GUI.Label(new Rect(12,12,Screen.width-24,80),"画面效果预览失败："+e.Message);}}}else{screenMedia?.Draw();DrawDialogue();CreatorUIOverlay.Draw(uiRects);uiGraph?.Draw();}if(!maskHandles.Draw())screenMedia?.Handles(); }
  void DrawDialogue() {
   if(string.IsNullOrEmpty(subtitleText))return;
   if(subtitleRuns!=null&&storyDialogue!=null){
