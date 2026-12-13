@@ -33,8 +33,8 @@ public sealed class CreatorPostEffects:IDisposable {
   }if(!valid)throw new Exception("Unknown dedicated effect or invalid algorithm parameters");
  }}
  public RenderTexture Blank(int w,int h){var r=Make(w,h);var old=RenderTexture.active;try{RenderTexture.active=r;GL.Clear(false,true,Color.black);}finally{RenderTexture.active=old;}return r;}
- public RenderTexture Copy(Texture t,int w,int h){var r=Make(w,h);Graphics.Blit(t,r);return r;}
- public void Composite(RenderTexture output,Texture source){if(source)Graphics.Blit(source,output,material,1);}
+ public RenderTexture Copy(Texture t,int w,int h){var r=Make(w,h);bool previous=GL.sRGBWrite;try{GL.sRGBWrite=false;Graphics.Blit(t,r);}finally{GL.sRGBWrite=previous;}return r;}
+ public void Composite(RenderTexture output,Texture source){if(!source)return;bool previous=GL.sRGBWrite;try{GL.sRGBWrite=false;Graphics.Blit(source,output,material,1);}finally{GL.sRGBWrite=previous;}}
  public Texture TransformLayer(Texture source,CreatorCompositionLayout p,int w,int h){
   if(p==null)return source;CreatorCompositionLayout.Validate(p);
   if(p.x==0&&p.y==0&&p.scale==1&&p.width==1&&p.height==1&&p.opacity==1&&p.rotation==0&&!p.flipX&&!p.flipY&&p.cropLeft+p.cropRight+p.cropTop+p.cropBottom==0)return source;
@@ -76,25 +76,53 @@ public sealed class CreatorPostEffects:IDisposable {
  struct Draw {public Renderer renderer;public Material material;public int submesh,pass,queue;public float distance;}
  static int Pass(Material m,string mode){var tag=new ShaderTagId("LightMode");for(int p=0;p<m.passCount;p++)if(m.shader.FindPassTagValue(p,tag).name==mode)return p;return -1;}
  static List<Draw> Draws(Camera camera,Renderer[] actors){var list=new List<Draw>();foreach(var r in actors){if(!r||!r.enabled||r.forceRenderingOff||!r.gameObject.activeInHierarchy)continue;var mats=r.sharedMaterials;for(int i=0;i<mats.Length;i++){var m=mats[i];if(!m)continue;int pass=Pass(m,"VLActor");if(pass<0)pass=Pass(m,"UniversalForward");if(pass<0)pass=Pass(m,"SRPDefaultUnlit");if(pass<0)pass=0;list.Add(new Draw{renderer=r,material=m,submesh=i,pass=pass,queue=m.renderQueue,distance=Vector3.Distance(camera.transform.position,r.bounds.center)});if(r.gameObject.layer==30&&m.renderQueue<=2500){pass=Pass(m,"UniversalForwardOutline");if(pass>=0)list.Add(new Draw{renderer=r,material=m,submesh=i,pass=pass,queue=2500,distance=0});}}}return list.OrderBy(d=>d.queue).ThenBy(d=>d.queue>2500?-d.distance:d.distance).ToList();}
- RenderTexture Coverage(Camera camera,RenderTexture full,List<Draw> draws,Color clear){var target=Make(full.width,full.height,0,full.antiAliasing);var cmd=new CommandBuffer{name="Story actor coverage"};try{cmd.SetRenderTarget(new RenderTargetIdentifier(target),new RenderTargetIdentifier(full));cmd.ClearRenderTarget(false,true,clear);cmd.SetViewProjectionMatrices(camera.worldToCameraMatrix,GL.GetGPUProjectionMatrix(camera.projectionMatrix,true));foreach(var d in draws)cmd.DrawRenderer(d.renderer,d.material,d.submesh,d.pass);Graphics.ExecuteCommandBuffer(cmd);}finally{cmd.Release();}return target;}
- public RenderTexture World(Camera camera,int w,int h,Renderer[] actors,Action fit,int scale=1){
+ RenderTexture Coverage(Camera camera,RenderTexture full,List<Draw> draws,Color clear,bool ownDepth=false){var target=Make(full.width,full.height,ownDepth?24:0,full.antiAliasing);var cmd=new CommandBuffer{name="Story actor coverage"};try{if(ownDepth){cmd.SetRenderTarget(target);cmd.ClearRenderTarget(true,true,clear);}else{cmd.SetRenderTarget(new RenderTargetIdentifier(target),new RenderTargetIdentifier(full));cmd.ClearRenderTarget(false,true,clear);}var coverageProjection=GL.GetGPUProjectionMatrix(camera.projectionMatrix,true);coverageProjection.m11=-coverageProjection.m11;cmd.SetViewProjectionMatrices(camera.worldToCameraMatrix,coverageProjection);foreach(var d in draws)cmd.DrawRenderer(d.renderer,d.material,d.submesh,d.pass);Graphics.ExecuteCommandBuffer(cmd);}finally{cmd.Release();}return target;}
+ public RenderTexture World(Camera camera,int w,int h,Renderer[] actors,Action fit,int scale=1,Texture fixedBackground=null){
   if(scale!=1&&scale!=2)throw new Exception("Invalid world supersampling");
   var previous=RenderTexture.active;
-  try{var world=WorldInner(camera,w*scale,h*scale,actors,fit);return scale==1?world:Copy(world,w,h);}
+  try{var world=WorldInner(camera,w*scale,h*scale,actors,fit,fixedBackground);return scale==1?world:Copy(world,w,h);}
   finally{RenderTexture.active=previous;}
  }
- RenderTexture WorldInner(Camera camera,int w,int h,Renderer[] actors,Action fit){
+ RenderTexture RenderFixedBackground(Texture source,int w,int h){
+  var target=Make(w,h);
+  float targetAspect=(float)w/Mathf.Max(1,h),sourceAspect=(float)source.width/Mathf.Max(1,source.height);
+  Vector2 scale=targetAspect>sourceAspect?new Vector2(1f,sourceAspect/targetAspect):new Vector2(targetAspect/sourceAspect,1f);
+  Vector2 offset=(Vector2.one-scale)*.5f;
+  bool previous=GL.sRGBWrite;try{GL.sRGBWrite=false;Graphics.Blit(source,target,scale,offset);}finally{GL.sRGBWrite=previous;}
+  return target;
+ }
+ RenderTexture WorldInner(Camera camera,int w,int h,Renderer[] actors,Action fit,Texture fixedBackground=null){
   var pipeline=GraphicsSettings.currentRenderPipeline as UnityEngine.Rendering.Universal.UniversalRenderPipelineAsset;
   int samples=camera.allowMSAA&&pipeline?pipeline.msaaSampleCount:1;
-  var old=camera.targetTexture;var previous=RenderTexture.active;var full=Make(w,h,24,samples);var actorFlags=actors.Where(r=>r).Select(r=>(r,r.shadowCastingMode)).ToArray();
-  try{camera.targetTexture=full;fit();using(CreatorExportProfiler.Measure("worldRenderMs"))camera.Render();if(Layers("background").Length==0&&Layers("actors").Length==0)return full;
+  var old=camera.targetTexture;var previous=RenderTexture.active;var oldClear=camera.clearFlags;var oldBg=camera.backgroundColor;var full=Make(w,h,24,samples);var actorFlags=actors.Where(r=>r).Select(r=>(r,r.shadowCastingMode)).ToArray();
+  try{
+   if(fixedBackground){camera.clearFlags=CameraClearFlags.SolidColor;camera.backgroundColor=Color.black;}
+   camera.targetTexture=full;fit();using(CreatorExportProfiler.Measure("worldRenderMs"))camera.Render();
+   if(!fixedBackground&&Layers("background").Length==0&&Layers("actors").Length==0)return full;
    // Take the coverage while native camera globals and original depth are current.
-   var draws=Draws(camera,actors);RenderTexture black,white;using(CreatorExportProfiler.Measure("coverageMs")){using(CreatorExportProfiler.Measure("coverageRenderMs"))black=Coverage(camera,full,draws,Color.black);using(CreatorExportProfiler.Measure("coverageRenderMs"))white=Coverage(camera,full,draws,Color.white);}
-   var background=Make(w,h,24,samples);foreach(var flag in actorFlags)flag.r.shadowCastingMode=ShadowCastingMode.ShadowsOnly;
-   camera.targetTexture=background;fit();using(CreatorExportProfiler.Measure("backgroundRenderMs"))camera.Render();foreach(var flag in actorFlags)flag.r.shadowCastingMode=flag.shadowCastingMode;
-   var foreground=Make(w,h);material.SetTexture("_Background",background);material.SetTexture("_Black",black);material.SetTexture("_White",white);Graphics.Blit(full,foreground,material,2);
-   Texture processedBg,processedActor;using(CreatorExportProfiler.Measure("worldFilterMs")){processedBg=Apply(background,"background",w,h);processedActor=Apply(foreground,"actors",w,h);}var output=Make(w,h);material.SetTexture("_Clean",background);material.SetTexture("_Background",processedBg);material.SetTexture("_Actors",processedActor);material.SetTexture("_Black",black);material.SetTexture("_White",white);Graphics.Blit(full,output,material,3);return output;
-  }finally{foreach(var flag in actorFlags)if(flag.r)flag.r.shadowCastingMode=flag.shadowCastingMode;camera.targetTexture=old;fit();RenderTexture.active=previous;}
+   var draws=Draws(camera,actors);RenderTexture black,white;using(CreatorExportProfiler.Measure("coverageMs")){using(CreatorExportProfiler.Measure("coverageRenderMs"))black=Coverage(camera,full,draws,Color.black,fixedBackground);using(CreatorExportProfiler.Measure("coverageRenderMs"))white=Coverage(camera,full,draws,Color.white,fixedBackground);}
+   Texture background;
+   if(fixedBackground){
+    background=RenderFixedBackground(fixedBackground,w,h);
+   }else{
+    var bgRt=Make(w,h,24,samples);foreach(var flag in actorFlags)flag.r.shadowCastingMode=ShadowCastingMode.ShadowsOnly;
+    camera.targetTexture=bgRt;fit();using(CreatorExportProfiler.Measure("backgroundRenderMs"))camera.Render();foreach(var flag in actorFlags)flag.r.shadowCastingMode=flag.shadowCastingMode;
+    background=bgRt;
+   }
+   var foreground=Make(w,h);material.SetTexture("_Background",fixedBackground?(Texture)Texture2D.blackTexture:background);material.SetTexture("_Black",black);material.SetTexture("_White",white);bool prevSrgb=GL.sRGBWrite;try{GL.sRGBWrite=false;Graphics.Blit(full,foreground,material,2);}finally{GL.sRGBWrite=prevSrgb;}
+   Texture processedBg,processedActor;using(CreatorExportProfiler.Measure("worldFilterMs")){processedBg=Apply(background,"background",w,h);processedActor=Apply(foreground,"actors",w,h);}
+   if(fixedBackground){var output=Copy(processedBg,w,h);Composite(output,processedActor);DumpWorld(w,h,full,black,white,background as RenderTexture,foreground,output,draws.Count);return output;}
+   var combined=Make(w,h);material.SetTexture("_Clean",background);material.SetTexture("_Background",processedBg);material.SetTexture("_Actors",processedActor);material.SetTexture("_Black",black);material.SetTexture("_White",white);try{GL.sRGBWrite=false;Graphics.Blit(full,combined,material,3);}finally{GL.sRGBWrite=prevSrgb;}return combined;
+  }finally{camera.clearFlags=oldClear;camera.backgroundColor=oldBg;foreach(var flag in actorFlags)if(flag.r)flag.r.shadowCastingMode=flag.shadowCastingMode;camera.targetTexture=old;fit();RenderTexture.active=previous;}
  }
+ static void DumpRt(RenderTexture rt,string dir,string name){
+  if(!rt||string.IsNullOrEmpty(dir))return;Texture2D image=null;
+  try{image=CreatorLinearRendering.ReadDisplay(rt);System.IO.File.WriteAllBytes(System.IO.Path.Combine(dir,name+".png"),image.EncodeToPNG());}catch(Exception){}finally{if(image)UnityEngine.Object.Destroy(image);}
+ }
+ void DumpWorld(int w,int h,RenderTexture full,RenderTexture black,RenderTexture white,RenderTexture background,RenderTexture foreground,RenderTexture output,int drawCount){
+  var dir=Environment.GetEnvironmentVariable("GSS_WORLD_DUMP");if(string.IsNullOrEmpty(dir))return;
+  try{System.IO.Directory.CreateDirectory(dir);var tag=w+"x"+h+"_c"+(++dumpSerial).ToString("00");DumpRt(full,dir,tag+"_1full");DumpRt(black,dir,tag+"_2black");DumpRt(white,dir,tag+"_3white");DumpRt(background,dir,tag+"_4bg");DumpRt(foreground,dir,tag+"_5fg");DumpRt(output,dir,tag+"_6out");System.IO.File.WriteAllText(System.IO.Path.Combine(dir,tag+"_draws.txt"),drawCount+"\n");}catch(Exception){}
+ }
+ static int dumpSerial;
  public void Dispose(){Clear();UnityEngine.Object.Destroy(material);}
 }

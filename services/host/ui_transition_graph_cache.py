@@ -3,7 +3,7 @@
 Only local manifest-verified game files are inputs. The graph retains original
 sprites, transforms, bindings, masks and track values; it does not select scenes.
 """
-import hashlib,io,json,math,sys,uuid
+import hashlib,io,json,math,shutil,sys,tempfile,uuid
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'importer'))
 from prepare_film_assets import UnityPy,select_source,transform
@@ -123,7 +123,10 @@ def prepare(root):
   raw,_=select_source(rows[name]);raw=raw if raw.startswith(b'UnityFS\0') else transform(raw,name)
   if not raw.startswith(b'UnityFS\0'):raise ValueError('Not UnityFS: '+name)
   return bytes(raw)
- temp=dest.with_name(dest.name+'.preparing-'+uuid.uuid4().hex);temp.mkdir(parents=True);tex=temp/'textures';tex.mkdir()
+ # 在短路径临时目录里生成，再整体搬进 dest。
+ # 原因：`.preparing-<32位uuid>` 加 64 位 sha256 纹理名会把路径推到 260 字符以上（Windows MAX_PATH），
+ # 写盘会抛 FileNotFoundError，导致 7 个转场包全部 supported:false。
+ temp=Path(tempfile.mkdtemp(prefix='gss-uit-'));tex=temp/'textures';tex.mkdir()
  report=dict(revision=2,manifest=scan['manifest_sha256'],entries=[],packages=[],issues=[])
  try:
   atlas=read('ttn_adv_transition_time_atlas')
@@ -134,7 +137,9 @@ def prepare(root):
    except Exception as e:item['error']=str(e);report['issues'].append(dict(source=name,error=str(e)))
    report['packages'].append(item)
   report['packages'].append(dict(source='ttn_adv_transition_time_atlas',role='shared atlas',md5=rows['ttn_adv_transition_time_atlas']['md5']))
-  (temp/'catalog.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf8');temp.rename(dest)
+  (temp/'catalog.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf8')
+  if dest.exists():shutil.rmtree(dest)
+  shutil.move(str(temp),str(dest))
   return report
  except Exception:
   # Keep incomplete outputs as evidence; never publish them as the cache catalog.

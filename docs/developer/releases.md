@@ -22,6 +22,16 @@
 
 源码包含带修订与哈希的翻译提示词、180 条发音替换词以及完整声音下载清单；引擎和声库由用户向导安装到数据目录，不默认占用下载包体积。新版本预设使用稳定 ID 和修订标记，已有用户修改不被覆盖。
 
+### 组包前卫生检查
+
+以下问题在 2026-12-09 那次本地发布中实际踩到，组包前逐条过一遍。
+
+1. **源码树里的备份文件会被打进包。** `scripts/package.py` 的 `ignore` 只排除 `node_modules`、`tests`、`__pycache__`、`test_*` 和 `*.pyc`，**不排除 `.bak`、`.orig`、`*~`**。2026-12-09 那次就把 `services/host/ui_transition_graph_cache.py.bak-20261206T193109` 带进了 `build/`。组包前先清掉源码树里的临时备份，或给 `package.py` 补排除规则。改动过的文件想留底，放 `.local/` 而不是源码目录。
+2. **`debug.log` 与 `services/host/__pycache__/*.pyc` 是运行残留，不是打包产物。** `debug.log` 由 Electron crashpad 在运行时写出；`.pyc` 由 GSS 启动后 Python 导入模块时生成（`package.py` 本身已排除 `__pycache__`）。跑过 GSS 或 player 之后再执行 `verify-package.py build`，必然因 `debug.log` 报 `Unexpected package contents`。**正确做法是删掉 `build/debug.log` 后重跑校验，不要去放宽 `verify-package.py` 的白名单。**
+3. **替换前确认没有残留进程占着目录。** `build` → `previous` 的原子替换会因 `CreatorPlayer.exe` 或 `GSS.exe` 还开着而报 `对路径的访问被拒绝`。抓帧脚本跑完、GSS 关掉之后再替换。
+4. **`build-player.ps1` 必须带 `-GpuExportPrototype`。** 否则 `package.py` 以 `Player lacks production GPU export` 拒绝，产物缺 `creator-production-gpu-v1` 和 `GSSGpuExport.dll`。
+5. **不要用 `GSS.exe` 或 `CreatorPlayer.exe` 的哈希判断版本。** 这两者只是启动外壳，跨版本字节完全一致（2026-12-09 那版两者 md5 与新 build 相同）。判断版本看 `runtime/player/CreatorPlayer_Data/Managed/Assembly-CSharp.dll` 或 `manifest-sha256.json`。
+
 ## 独立文档站
 
 documentation 保留 content/*.json、assets 和 Python 静态构建器；由 Sites 保存源码及托管，不放到 GitHub。site.json 已配置主仓库与 Releases 链接。运行 python scripts/build.py 校验本地链接后，使用 Sites 发布同一源码版本。

@@ -11,7 +11,10 @@
       const v=input?.[key]===undefined?s.value:input[key];
       if(typeof s.value==='boolean'?typeof v!=='boolean':typeof v!=='number'||!Number.isFinite(v)||(s.choices?!s.choices.includes(v):v<s.min||v>s.max))throw Error('渲染参数无效：'+key);
       result[key]=v;
-    }return result;
+    }
+    // 主光（皮肤 matcap 方向）由剧本指令写入，不进设置面板，但要原样传给 Player。
+    if(input&&input.keyLight!==undefined)result.keyLight=input.keyLight;
+    return result;
   }
   const modes = {
     none: {label:'无', description:'只播放角色动画。'},

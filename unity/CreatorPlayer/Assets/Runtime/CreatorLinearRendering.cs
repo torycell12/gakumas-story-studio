@@ -18,10 +18,35 @@ public sealed class CreatorLinearRendering : IDisposable {
     CreatorRenderSettings settings=new CreatorRenderSettings();
     public CreatorRenderSettings Settings=>settings;
     readonly Light fallbackLight;
+    readonly Quaternion defaultFallbackRotation;
+    readonly Color defaultFallbackColor;
+    readonly float defaultFallbackIntensity;
     Light sceneLight;
-    bool is2D,sceneVisible=true;
+    // Diagnostic switches for the fixed preview light that lights the actor in 2D mode.
+    public bool previewOff;
+    public Quaternion? previewRotationOverride;
+    bool is2D,sceneVisible=true,separate2DBackground;
+    // 皮肤主光：matcap 方向向量。followCamera 打开时每帧乘相机旋转，人物相对光角恒定。
+    Vector3 keyLightBase=new Vector3(.2f,.8f,.5f);
+    bool keyLightBaseReady;
+    // Diagnostic only: the actor reads Shader globals that this class never refreshes, so a
+    // lighting change can only come from elsewhere. Dump every candidate in one line.
+    public string Diagnostics {
+        get {
+            var fb=fallbackLight;
+            System.Func<float,string> f=x=>x.ToString("F3",System.Globalization.CultureInfo.InvariantCulture);
+            return string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                "sceneLight={0} fbEn={1} fbInt={2} fbFwd=({3},{4},{5}) featActive={6} featDir=({7},{8},{9}) featDirect={10} is2D={11}",
+                sceneLight?sceneLight.name:"-",fb?(fb.enabled?1:0):-1,fb?f(fb.intensity):"0",
+                fb?f(fb.transform.forward.x):"0",fb?f(fb.transform.forward.y):"0",fb?f(fb.transform.forward.z):"0",
+                sceneFeature.isActive?1:0,f(sceneFeature.lightDirection.x),f(sceneFeature.lightDirection.y),f(sceneFeature.lightDirection.z),
+                f(sceneFeature.directStrength),is2D?1:0);
+        }
+    }
     public CreatorLinearRendering(Camera camera,CreatorSceneLightingFeature feature,Light fallbackLight,AssetBundle shaders) {
         this.camera=camera;sceneFeature=feature;this.fallbackLight=fallbackLight;
+        if(fallbackLight){defaultFallbackRotation=fallbackLight.transform.rotation;defaultFallbackColor=fallbackLight.color;defaultFallbackIntensity=fallbackLight.intensity;}
+        else{defaultFallbackRotation=Quaternion.identity;defaultFallbackColor=Color.white;defaultFallbackIntensity=1f;}
         ConfigureCamera(camera);
         var native=shaders.LoadAllAssets<Shader>();
         sceneFeature.originalShader=native.FirstOrDefault(s=>s.name=="Hidden/Campus/StencilDeferred");
@@ -98,13 +123,47 @@ public sealed class CreatorLinearRendering : IDisposable {
         bloom.intensity.Override(settings.bloomIntensity);bloom.threshold.Override(settings.bloomThreshold);colorAdjustments.postExposure.Override(settings.exposure);
         UpdateBackground(is2D,sceneVisible);
     }
-    public void UpdateBackground(bool fixedImage,bool visible) {
+    void ApplyFallbackLight(){
+        if(!fallbackLight)return;
+        if(settings.mainLightOverride){
+            fallbackLight.intensity=settings.mainLightIntensity;
+            fallbackLight.color=settings.mainLightColor!=null&&settings.mainLightColor.Length==3?new Color(settings.mainLightColor[0],settings.mainLightColor[1],settings.mainLightColor[2],1f):defaultFallbackColor;
+            if(settings.mainLightRotation!=null&&settings.mainLightRotation.Length==4)fallbackLight.transform.rotation=new Quaternion(settings.mainLightRotation[0],settings.mainLightRotation[1],settings.mainLightRotation[2],settings.mainLightRotation[3]);
+            else if(settings.mainLightRotation!=null&&settings.mainLightRotation.Length==3)fallbackLight.transform.rotation=Quaternion.Euler(settings.mainLightRotation[0],settings.mainLightRotation[1],settings.mainLightRotation[2]);
+            else fallbackLight.transform.rotation=defaultFallbackRotation;
+        }else{
+            fallbackLight.intensity=defaultFallbackIntensity;
+            fallbackLight.color=defaultFallbackColor;
+            fallbackLight.transform.rotation=defaultFallbackRotation;
+        }
+        if(fallbackLight&&previewRotationOverride.HasValue)fallbackLight.transform.rotation=previewRotationOverride.Value;
+    }
+    public void UpdateBackground(bool fixedImage,bool visible,bool? separate2D=null) {
         is2D=fixedImage;sceneVisible=visible;
-        // A display-ready 2D illustration must not be tone-mapped a second time.
-        tone.active=!is2D&&settings.tonemapping!=0;bloom.active=!is2D&&settings.bloom;colorAdjustments.active=!is2D;
+        if(separate2D.HasValue)separate2DBackground=separate2D.Value;
+        bool postActive=!is2D||separate2DBackground;
+        // A display-ready 2D illustration must not be tone-mapped a second time unless separated from the camera pass.
+        tone.active=postActive&&settings.tonemapping!=0;bloom.active=postActive&&settings.bloom;colorAdjustments.active=postActive;
+        colorAdjustments.postExposure.Override(settings.exposure);
         sceneFeature.reflectionsEnabled=settings.reflections&&!is2D&&visible;sceneFeature.probesEnabled=settings.reflectionProbes;sceneFeature.ssrEnabled=settings.ssr;
-        if(fallbackLight)fallbackLight.enabled=!sceneLight||is2D||!visible;
+        ApplyFallbackLight();
+        if(fallbackLight)fallbackLight.enabled=!previewOff&&(!sceneLight||is2D||!visible);
         camera.clearFlags=!is2D&&visible&&sceneLight?CameraClearFlags.Skybox:CameraClearFlags.SolidColor;
+        SyncKeyLight();
+    }
+    // The actor is lit by a matcap direction, not by a scene light, and it always turns to face the
+    // camera. A world-fixed direction therefore changes the shading whenever the rig rotates; following
+    // the camera keeps the angle between actor and key constant for the whole film.
+    void RefreshKeyLightBase(){
+        var d=settings.keyLight?.direction;
+        if(d!=null&&d.Length==3)keyLightBase=new Vector3(d[0],d[1],d[2]);
+        else if(!keyLightBaseReady){var g=Shader.GetGlobalVector("_MatCapMainLight");keyLightBase=new Vector3(g.x,g.y,g.z);}
+        keyLightBaseReady=true;
+    }
+    public void SyncKeyLight(){
+        RefreshKeyLightBase();
+        var v=settings.keyLight!=null&&settings.keyLight.followCamera&&camera?camera.transform.rotation*keyLightBase:keyLightBase;
+        Shader.SetGlobalVector("_MatCapMainLight",new Vector4(v.x,v.y,v.z,1));
     }
     public static Texture2D ReadDisplay(RenderTexture rt, bool gpuColor=false) {
         var old=RenderTexture.active;

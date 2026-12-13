@@ -26,7 +26,8 @@ public class CreatorPrototypePlayer : MonoBehaviour {
   foreach(var name in item.files){if(!System.Text.RegularExpressions.Regex.IsMatch(name,@"^[A-Za-z0-9_-]+$"))throw new Exception("Invalid scene dependency");if(loadedSceneFiles.Contains(name))continue;var file=Path.Combine(cachedBundleRoot,name+".bundle");var b=AssetBundle.LoadFromFile(file);if(!b)throw new Exception("Scene dependency unavailable: "+name);bundles.Add(b);loadedSceneFiles.Add(name);if(name==item.source)sceneBundle=b;}
   if(!sceneBundle)throw new Exception("Scene bundle unavailable: "+id);var paths=sceneBundle.GetAllScenePaths();if(paths.Length!=1)throw new Exception("Ambiguous scene paths: "+id);scenePaths[id]=paths[0];
  }
- string backgroundRoot; GameObject backgroundPlane; Texture2D backgroundTexture; string backgroundId="";
+ string backgroundRoot; GameObject backgroundPlane; Texture2D backgroundTexture; string backgroundId=""; bool suppressBackgroundPlane;
+ bool Separate2DBackground=>storyEffects!=null&&!string.IsNullOrEmpty(backgroundId)&&arrangementSceneVisible&&cameraObject!=null&&cameraObject.cullingMask!=0;
  void SetBackground(string id) {
   if(id==backgroundId)return;
   if(string.IsNullOrEmpty(id)){backgroundId="";if(backgroundPlane){backgroundPlane.SetActive(false);backgroundPlane.GetComponent<Renderer>().sharedMaterial.mainTexture=null;}if(backgroundTexture)Destroy(backgroundTexture);backgroundTexture=null;ApplySceneVisibility();return;}
@@ -36,8 +37,56 @@ public class CreatorPrototypePlayer : MonoBehaviour {
   if(!backgroundPlane){backgroundPlane=GameObject.CreatePrimitive(PrimitiveType.Quad);Destroy(backgroundPlane.GetComponent<Collider>());backgroundPlane.name="CreatorFixedBackground";backgroundPlane.transform.SetParent(cameraObject.transform,false);backgroundPlane.GetComponent<Renderer>().sharedMaterial=new Material(fallbackShader);}
   if(backgroundTexture)Destroy(backgroundTexture);backgroundTexture=tex;backgroundPlane.GetComponent<Renderer>().sharedMaterial.mainTexture=tex;backgroundId=id;ApplySceneVisibility();FitBackground();
  }
- void FitBackground(){if(!backgroundPlane||string.IsNullOrEmpty(backgroundId))return;backgroundPlane.SetActive(arrangementSceneVisible);float d=cameraObject.farClipPlane*.9f;float h=2*d*Mathf.Tan(cameraObject.fieldOfView*Mathf.Deg2Rad*.5f),w=h*cameraObject.aspect,a=(float)backgroundTexture.width/backgroundTexture.height;if(w/h>a)h=w/a;else w=h*a;backgroundPlane.transform.localPosition=new Vector3(0,0,d);backgroundPlane.transform.localRotation=Quaternion.identity;backgroundPlane.transform.localScale=new Vector3(w,h,1);}
- void LateUpdate(){FitBackground();}
+ void FitBackground(){if(!backgroundPlane||string.IsNullOrEmpty(backgroundId))return;backgroundPlane.SetActive(arrangementSceneVisible&&!suppressBackgroundPlane);if(suppressBackgroundPlane)return;float d=cameraObject.farClipPlane*.9f;float h=2*d*Mathf.Tan(cameraObject.fieldOfView*Mathf.Deg2Rad*.5f),w=h*cameraObject.aspect,a=(float)backgroundTexture.width/backgroundTexture.height;if(w/h>a)h=w/a;else w=h*a;backgroundPlane.transform.localPosition=new Vector3(0,0,d);backgroundPlane.transform.localRotation=Quaternion.identity;backgroundPlane.transform.localScale=new Vector3(w,h,1);}
+ // Key light direction for the actor skin. This is the only global that actually moves skin
+ // shading; CREATOR_MATCAP_LIGHT lets a capture run sweep candidates without a recompile.
+ static Vector4 SkinKeyLight(){
+  var raw=Environment.GetEnvironmentVariable("CREATOR_MATCAP_LIGHT");
+  if(!string.IsNullOrEmpty(raw)){
+   var p=raw.Split(',');
+   var inv=System.Globalization.CultureInfo.InvariantCulture;
+   if(p.Length==3
+    &&float.TryParse(p[0],System.Globalization.NumberStyles.Float,inv,out var x)
+    &&float.TryParse(p[1],System.Globalization.NumberStyles.Float,inv,out var y)
+    &&float.TryParse(p[2],System.Globalization.NumberStyles.Float,inv,out var z))
+    return new Vector4(x,y,z,1);
+  }
+  return new Vector4(.2f,.8f,.5f,1);
+ }
+ // Overall brightness of the skin key light. Direction barely moves the face; this is what sets
+ // its luma. CREATOR_MATCAP_COLOR sweeps candidates without a recompile.
+ static Color SkinLightColor(){
+  var raw=Environment.GetEnvironmentVariable("CREATOR_MATCAP_COLOR");
+  if(!string.IsNullOrEmpty(raw)){
+   var inv=System.Globalization.CultureInfo.InvariantCulture;
+   var p=raw.Split(',');
+   if(p.Length==1&&float.TryParse(p[0],System.Globalization.NumberStyles.Float,inv,out var g))return new Color(g,g,g,1);
+   if(p.Length==3
+    &&float.TryParse(p[0],System.Globalization.NumberStyles.Float,inv,out var r)
+    &&float.TryParse(p[1],System.Globalization.NumberStyles.Float,inv,out var gg)
+    &&float.TryParse(p[2],System.Globalization.NumberStyles.Float,inv,out var b))return new Color(r,gg,b,1);
+  }
+  return Color.white;
+ }
+ void LateUpdate(){FitBackground();linearRendering?.SyncKeyLight();if(lightProbe&&Time.frameCount%30==0)DumpLighting("tick");}
+ // Diagnostic only (-creator-light-probe): the actor is shaded from Shader globals that nothing
+ // in this project refreshes per scene, so print every candidate that could move them.
+ void DumpLighting(string tag){
+  try{
+   System.Func<string,string> g=n=>{var v=Shader.GetGlobalVector(n);return string.Format(System.Globalization.CultureInfo.InvariantCulture,"({0:F3},{1:F3},{2:F3},{3:F3})",v.x,v.y,v.z,v.w);};
+   var line=string.Format(System.Globalization.CultureInfo.InvariantCulture,
+    "{0} frame={1} rt={2:F2} scene={3} bg={4} matcap={5} lightDir={6} mainPos={7} mainCol={8} ambMode={9} ambSky={10} ambEq={11} ambGr={12} ambInt={13:F2} sun={14} globalShadowKw={15} | {16}",
+    tag,Time.frameCount,Time.realtimeSinceStartup,currentSceneId,backgroundId,
+    g("_MatCapMainLight"),g("_LightDirection"),g("_MainLightPosition"),g("_MainLightColor"),
+    RenderSettings.ambientMode,RenderSettings.ambientSkyColor,RenderSettings.ambientEquatorColor,RenderSettings.ambientGroundColor,
+    RenderSettings.ambientIntensity,RenderSettings.sun?RenderSettings.sun.name:"-",
+    Shader.IsKeywordEnabled("_ACTOR_SHADOWS")?1:0,linearRendering!=null?linearRendering.Diagnostics:"-");
+   File.AppendAllText(Path.Combine(output,"lighting-probe.txt"),line+"\n");
+   var lsb=new System.Text.StringBuilder("lights:");
+   foreach(var l in UnityEngine.Object.FindObjectsOfType<Light>()){var fw=l.transform.forward;lsb.Append(' ').Append(l.name).Append('|').Append(l.type).Append('|').Append(l.enabled?1:0).Append('|').Append(l.intensity.ToString("F2",System.Globalization.CultureInfo.InvariantCulture)).Append("|fwd=(").Append(fw.x.ToString("F2",System.Globalization.CultureInfo.InvariantCulture)).Append(',').Append(fw.y.ToString("F2",System.Globalization.CultureInfo.InvariantCulture)).Append(',').Append(fw.z.ToString("F2",System.Globalization.CultureInfo.InvariantCulture)).Append(')');}
+   File.AppendAllText(Path.Combine(output,"lighting-probe.txt"),lsb.ToString()+"\n");
+  }catch(Exception e){try{File.AppendAllText(Path.Combine(output,"lighting-probe.txt"),"dump-failed "+tag+" "+e.Message+"\n");}catch{}}
+ }
  [Serializable] class ActorState { public CreatorGazeLayer[] gaze; public CreatorMotionLayer[] motionLayers; public string id, motionId, characterId, idleMotionId, costumeId, blendMotionId, placementId; public float[] position, rotation, scale; public bool visible, motionActive, motionLoop, blendActive; public float motionTime, idleMotionTime, faceWeight, blendMotionTime, blendWeight; public FaceWeight[] faceShapes; }
  [Serializable] class SceneProp { public string id; public float[] position,rotation,scale; public bool visible; }
  [Serializable] class CostumeEntry { public string id,name,character; public string[] dependencies; }
@@ -63,7 +112,7 @@ public class CreatorPrototypePlayer : MonoBehaviour {
  [Serializable] class Reply { public CreatorMaskDrag maskEvent; public string queueSession; public bool queueAdmitted; public int queueEnqueued,queueSubmitted,queueReported,queuePendingBytes,queueHighWater,queueByteHighWater,queueFullCount; public double queueIdleMs; public Reply[] queueResults; public int gpuAccepted,gpuCompleted; public int exportTargetFrameRate,exportVSyncCount; public string gpuOutput; public CreatorExportTiming exportTiming; public CreatorScreenMedia.EditEvent mediaEvent; public bool sceneReady; public string sceneId; public int id; public bool ok; public string error; public PhysicsMetric[] physicsMetrics; public CreatorSceneGizmo.EditEvent gizmoEvent; public string gizmoToolMode; }
  class Work { public long queued,started; public CreatorExportTiming timing; public Command command; public string result; public ManualResetEventSlim done = new ManualResetEventSlim(); }
  CreatorCompositionState composition;
- CreatorShotFrames shotFrames;string previewShot;bool shotWorker;
+ CreatorShotFrames shotFrames;string previewShot;bool shotWorker;bool lightProbe;bool previewOff;Quaternion? previewRotationOverride;
  readonly CreatorMaskHandles maskHandles=new CreatorMaskHandles();
  float[] LayerQuad(string id)=>mediaQuads?.FirstOrDefault(d=>d.id==id)?.points;
  CreatorMediaDraw[] mediaQuads;
@@ -138,14 +187,18 @@ public class CreatorPrototypePlayer : MonoBehaviour {
    string dialogueDir=OptionalArg("-creator-dialogue-assets");if(!string.IsNullOrEmpty(dialogueDir)){dialogueBackground=LoadTexture(Path.Combine(dialogueDir,"message_bg.png"));dialogueFrame=LoadTexture(Path.Combine(dialogueDir,"frame_message_bg.png"));dialogueName=LoadTexture(Path.Combine(dialogueDir,"name_bg.png"));}
    // A/B probe only: keep normal sessions at 60; the hidden test process owns this override.
    bool uncappedProbe=Environment.GetEnvironmentVariable("CREATOR_TEST_INSTANCE")=="1"&&Environment.GetEnvironmentVariable("CREATOR_DIAGNOSTIC_UNCAPPED")=="1";
+   lightProbe=true;
+   var plRot=OptionalArg("-creator-preview-light-rotate")??Environment.GetEnvironmentVariable("CREATOR_PREVIEW_ROT");
+   if(!string.IsNullOrEmpty(plRot)){var p=plRot.Split(',');if(p.Length==3&&float.TryParse(p[0],System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture,out var rx)&&float.TryParse(p[1],System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture,out var ry)&&float.TryParse(p[2],System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture,out var rz))previewRotationOverride=Quaternion.Euler(rx,ry,rz);}
+   previewOff=Array.IndexOf(Environment.GetCommandLineArgs(),"-creator-preview-light-off")>=0||Environment.GetEnvironmentVariable("CREATOR_PREVIEW_OFF")=="1";
    Application.runInBackground=true; Application.targetFrameRate=uncappedProbe?-1:60; QualitySettings.vSyncCount=0;
    if(actorPipeline) {
     GraphicsSettings.defaultRenderPipeline=actorPipeline; QualitySettings.renderPipeline=actorPipeline;
-    RenderSettings.ambientMode=AmbientMode.Flat; RenderSettings.ambientLight=Color.black;
-    Shader.SetGlobalVector("_MatCapMainLight",new Vector4(.2f,.8f,.5f,1)); Shader.SetGlobalVector("_MatCapRimLight",new Vector4(.1f,.8f,.5f,1));
-    Shader.SetGlobalColor("_MatCapLightColor",Color.white); Shader.SetGlobalColor("_MatCapRimColor",new Color(.08f,.08f,.08f,1));
+    RenderSettings.ambientMode=AmbientMode.Trilight; RenderSettings.ambientSkyColor=new Color(.8f,.787328f,.7208f,1f); RenderSettings.ambientEquatorColor=new Color(.8f,.79098f,.77647f,1f); RenderSettings.ambientGroundColor=new Color(.498f,.47697f,.45218f,1f); RenderSettings.ambientIntensity=1f;
+    Shader.SetGlobalVector("_MatCapMainLight",SkinKeyLight()); Shader.SetGlobalVector("_MatCapRimLight",new Vector4(.1f,.8f,.5f,1));
+    Shader.SetGlobalColor("_MatCapLightColor",SkinLightColor()); Shader.SetGlobalColor("_MatCapRimColor",new Color(.08f,.08f,.08f,1));
     Shader.SetGlobalFloat("_SkinSaturation",1); Shader.SetGlobalColor("_ShadeMultiplyColor",Color.white); Shader.SetGlobalColor("_ShadeAdditiveColor",Color.black); Shader.SetGlobalVector("_MatCapParam",new Vector4(0,0,1,0));
-    var light=new GameObject("ExperimentalPreviewLight").AddComponent<Light>();previewLight=light; light.type=LightType.Directional; light.transform.rotation=Quaternion.Euler(35,-30,0); light.intensity=1f;
+    var light=new GameObject("ExperimentalPreviewLight").AddComponent<Light>();previewLight=light; light.type=LightType.Directional; light.color=Color.white; light.transform.rotation=new Quaternion(.08526994f,-.8182329f,.41472894f,.38887528f); light.intensity=3f;
     if(Array.IndexOf(Environment.GetCommandLineArgs(),"-creator-outline-off")>=0 && actorOutline) actorOutline.settings.width=0;
    }
    Load(root,"shader"); Load(root,"actor-shader"); Load(root,"m_fdc");
@@ -186,7 +239,7 @@ public class CreatorPrototypePlayer : MonoBehaviour {
    mainSolvers=new[]{cloth,mainHairCloth}.Where(s=>s).ToArray();
    CreatorLinearRendering.PrepareActor(body);
    ActorHairShadow.Bind(hair,faceGo.GetComponent<MeshRenderer>());
-   cameraObject=new GameObject("Camera").AddComponent<Camera>(); cameraObject.clearFlags=CameraClearFlags.SolidColor; cameraObject.backgroundColor=Color.white; cameraObject.transform.position=new Vector3(0,1,3); cameraObject.transform.rotation=Quaternion.Euler(0,180,0); cameraObject.fieldOfView=35; if(!selectionShellShader||!gizmoAxisShader)throw new Exception("Editor gizmo shaders missing"); editorGizmo=gameObject.AddComponent<CreatorSceneGizmo>();editorGizmo.Configure(cameraObject,selectionShellShader,gizmoAxisShader);linearRendering=new CreatorLinearRendering(cameraObject,sceneLighting,previewLight,namedBundles["shader"]);
+   cameraObject=new GameObject("Camera").AddComponent<Camera>(); cameraObject.clearFlags=CameraClearFlags.SolidColor; cameraObject.backgroundColor=Color.white; cameraObject.transform.position=new Vector3(0,1,3); cameraObject.transform.rotation=Quaternion.Euler(0,180,0); cameraObject.fieldOfView=35; if(!selectionShellShader||!gizmoAxisShader)throw new Exception("Editor gizmo shaders missing"); editorGizmo=gameObject.AddComponent<CreatorSceneGizmo>();editorGizmo.Configure(cameraObject,selectionShellShader,gizmoAxisShader);linearRendering=new CreatorLinearRendering(cameraObject,sceneLighting,previewLight,namedBundles["shader"]);linearRendering.previewOff=previewOff;linearRendering.previewRotationOverride=previewRotationOverride;
    File.WriteAllText(Path.Combine(output,"renderer.txt"),"mode="+(actorPipeline?"experimental-urp-original-shader":"unlit-fallback")+"\ncolorSpace="+QualitySettings.activeColorSpace+"\nmaterials=\n"+string.Join("\n",body.GetComponentsInChildren<Renderer>(true).Where(r=>r.enabled).SelectMany(r=>r.sharedMaterials).Where(m=>m).Distinct().Select(m=>m.name+" | "+(m.shader?m.shader.name:"missing")+" | supported="+(m.shader&&m.shader.isSupported))));
    var manifest=OptionalArg("-creator-scene-catalog");if(!string.IsNullOrEmpty(manifest)){cachedScenes=JsonUtility.FromJson<CachedScenes>(File.ReadAllText(manifest));cachedBundleRoot=Path.GetFullPath(Path.Combine(Path.GetDirectoryName(manifest),"../bundles"));} backgroundRoot=OptionalArg("-creator-backgrounds"); var sceneRoot=OptionalArg("-creator-scene");
    if(!string.IsNullOrEmpty(sceneRoot)) { StartCoroutine(LoadEnvironment(sceneRoot)); return; }
@@ -233,7 +286,7 @@ w.result=JsonUtility.ToJson(new Reply{id=c.id,ok=true,gpuOutput=gpuVideoExport.O
  mediaQuads=c.mediaDraws;previewShot=c.readShot;
  var editNode=c.maskEdit==null?null:composition?.nodes?.FirstOrDefault(n=>n.id==c.maskEdit.layerId);
  var editMask=editNode?.masks?.FirstOrDefault(m=>m.id==c.maskEdit.maskId&&m.enabled);
- maskHandles.Set(editMask,editNode?.layout,editNode!=null?LayerQuad(editNode.id):null);storyEffects.Set(c.postEffects);cameraObject.enabled=composition==null&&!storyEffects.Enabled;if(c.renderSettings!=null)linearRendering.Apply(c.renderSettings); uiGraph.Set(c.uiDraws);CreatorUIOverlay.Validate(c.uiRects);uiRects=c.uiRects??Array.Empty<CreatorUIRect>();if(c.sceneId!=lastStateSceneId){sceneError=null;lastStateSceneId=c.sceneId;} if(!ValidBlend(c.blendActive,c.blendMotionId,c.blendMotionTime,c.blendWeight)||(c.actorInstances!=null&&c.actorInstances.Any(a=>a==null||!ValidBlend(a.blendActive,a.blendMotionId,a.blendMotionTime,a.blendWeight))))throw new Exception("Invalid motion blend");if(c.sceneProps!=null&&(c.sceneProps.Length>77||c.sceneProps.Any(p=>p==null||ClassroomPropCatalog.Find(p.id)==null||!Valid(p.position)||!Valid(p.rotation)||!ValidScale(p.scale))||c.sceneProps.Select(p=>p.id).Distinct().Count()!=c.sceneProps.Length))throw new Exception("Invalid scene props");requestedSceneProps=c.sceneProps??Array.Empty<SceneProp>();body.transform.SetPositionAndRotation(Vec(c.actorPosition),Quaternion.Euler(Vec(c.actorRotation)));body.transform.localScale=Vector3.Scale(mainBaseScale,ScaleOrOne(c.actorScale)); cameraObject.transform.SetPositionAndRotation(Vec(c.cameraPosition),Quaternion.Euler(Vec(c.cameraRotation))); cameraObject.fieldOfView=c.fov; if(c.hasArrangement){cameraObject.cullingMask=c.cameraEnabled?~0:0;cameraObject.backgroundColor=c.cameraEnabled?Color.white:Color.black;arrangementSceneVisible=c.sceneVisible;ApplySceneVisibility();ApplyClassroomChairs();subtitleText=c.subtitleText??"";subtitleSpeaker=c.subtitleSpeaker??"";subtitleColor=c.subtitleColor??"#57576D";subtitleColorEnd=c.subtitleColorEnd??subtitleColor;subtitleNameTextColor=c.subtitleNameTextColor??"#ffffff";subtitleStyle=c.subtitleStyle=="game"?"game":c.subtitleStyle=="subtitle"?"subtitle":"box";} if(c.hasOutlineSettings && actorOutline)actorOutline.settings.width=c.outlineWidth; ApplyMotion(c,physicsMode); ApplyActors(c.actorInstances,c.hasArrangement,c.physicsEnabled,TimelineTime(c),physicsMode); Transform chosen=null;if(c.editorSelectedKind=="actor"&&!string.IsNullOrEmpty(c.editorSelectedId)){if(copies.TryGetValue(c.editorSelectedId,out var selectedCopy)&&selectedCopy)chosen=selectedCopy.transform;else if(c.editorSelectedId=="ttmr")chosen=body.transform;}else if(c.editorSelectedKind=="prop"&&!string.IsNullOrEmpty(c.editorPropId)&&classroomChairs.TryGetValue(c.editorPropId,out var selectedProp))chosen=selectedProp.transform;if(c.editorSelectedKind=="gaze"&&Valid(c.editorGazePoint)){
+ maskHandles.Set(editMask,editNode?.layout,editNode!=null?LayerQuad(editNode.id):null);storyEffects.Set(c.postEffects);cameraObject.enabled=composition==null&&!storyEffects.Enabled;if(c.renderSettings!=null)linearRendering.Apply(c.renderSettings);linearRendering?.UpdateBackground(!string.IsNullOrEmpty(backgroundId),arrangementSceneVisible,Separate2DBackground); uiGraph.Set(c.uiDraws);CreatorUIOverlay.Validate(c.uiRects);uiRects=c.uiRects??Array.Empty<CreatorUIRect>();if(c.sceneId!=lastStateSceneId){sceneError=null;lastStateSceneId=c.sceneId;} if(!ValidBlend(c.blendActive,c.blendMotionId,c.blendMotionTime,c.blendWeight)||(c.actorInstances!=null&&c.actorInstances.Any(a=>a==null||!ValidBlend(a.blendActive,a.blendMotionId,a.blendMotionTime,a.blendWeight))))throw new Exception("Invalid motion blend");if(c.sceneProps!=null&&(c.sceneProps.Length>77||c.sceneProps.Any(p=>p==null||ClassroomPropCatalog.Find(p.id)==null||!Valid(p.position)||!Valid(p.rotation)||!ValidScale(p.scale))||c.sceneProps.Select(p=>p.id).Distinct().Count()!=c.sceneProps.Length))throw new Exception("Invalid scene props");requestedSceneProps=c.sceneProps??Array.Empty<SceneProp>();body.transform.SetPositionAndRotation(Vec(c.actorPosition),Quaternion.Euler(Vec(c.actorRotation)));body.transform.localScale=Vector3.Scale(mainBaseScale,ScaleOrOne(c.actorScale)); cameraObject.transform.SetPositionAndRotation(Vec(c.cameraPosition),Quaternion.Euler(Vec(c.cameraRotation))); cameraObject.fieldOfView=c.fov; if(c.hasArrangement){cameraObject.cullingMask=c.cameraEnabled?~0:0;cameraObject.backgroundColor=c.cameraEnabled?Color.white:Color.black;arrangementSceneVisible=c.sceneVisible;ApplySceneVisibility();ApplyClassroomChairs();subtitleText=c.subtitleText??"";subtitleSpeaker=c.subtitleSpeaker??"";subtitleColor=c.subtitleColor??"#57576D";subtitleColorEnd=c.subtitleColorEnd??subtitleColor;subtitleNameTextColor=c.subtitleNameTextColor??"#ffffff";subtitleStyle=c.subtitleStyle=="game"?"game":c.subtitleStyle=="subtitle"?"subtitle":"box";} if(c.hasOutlineSettings && actorOutline)actorOutline.settings.width=c.outlineWidth; ApplyMotion(c,physicsMode); ApplyActors(c.actorInstances,c.hasArrangement,c.physicsEnabled,TimelineTime(c),physicsMode); Transform chosen=null;if(c.editorSelectedKind=="actor"&&!string.IsNullOrEmpty(c.editorSelectedId)){if(copies.TryGetValue(c.editorSelectedId,out var selectedCopy)&&selectedCopy)chosen=selectedCopy.transform;else if(c.editorSelectedId=="ttmr")chosen=body.transform;}else if(c.editorSelectedKind=="prop"&&!string.IsNullOrEmpty(c.editorPropId)&&classroomChairs.TryGetValue(c.editorPropId,out var selectedProp))chosen=selectedProp.transform;if(c.editorSelectedKind=="gaze"&&Valid(c.editorGazePoint)){
     var actorKey=c.editorGazeActor??"";
     var gazeRoot=copies.TryGetValue(actorKey,out var gazeCopy)?gazeCopy:actorKey=="ttmr"?body:null;
     var faceKey=actorKey=="ttmr"&&gazeCopy?"ttmr#costume":actorKey;
@@ -245,7 +298,7 @@ w.result=JsonUtility.ToJson(new Reply{id=c.id,ok=true,gpuOutput=gpuVideoExport.O
  foreach(var cp in copyPhysics.Values)
   foreach(var solver in cp.solvers)
    ApplyContactSurfaces(solver,c.physicsEnabled,c.hasArrangement?cp.playback.Revision:-1,c.hasArrangement?cp.playback.DisplayTime:mainPlayback.DisplayTime);
-  if(!string.IsNullOrEmpty(c.sceneId)&&c.sceneId.StartsWith("2d-")){SetBackground(c.sceneId);requestedSceneId="";}else{SetBackground("");if(!string.IsNullOrEmpty(c.sceneId))EnsureCachedScene(c.sceneId);requestedSceneId=c.sceneId??"";}if(!sceneBusy&&requestedSceneId!=currentSceneId)StartCoroutine(SwitchScene()); if(!string.IsNullOrEmpty(sceneError))throw new Exception(sceneError);var metrics=new List<PhysicsMetric>();if(Array.IndexOf(Environment.GetCommandLineArgs(),"-creator-proxy-diagnostics")>=0&&c.physicsEnabled){if(cloth)metrics.Add(GetPhysicsMetric("ttmr#base",cloth));if(mainHairCloth)metrics.Add(GetPhysicsMetric("ttmr#hair",mainHairCloth));foreach(var entry in copyPhysics)foreach(var solver in entry.Value.solvers)metrics.Add(GetPhysicsMetric(entry.Key+":"+solver.gameObject.name,solver));}var reply=new Reply{id=c.id,ok=true,sceneReady=!sceneBusy&&(string.IsNullOrEmpty(c.sceneId)||(c.sceneId.StartsWith("2d-")?backgroundId==c.sceneId:currentSceneId==c.sceneId)),sceneId=c.sceneId,physicsMetrics=metrics.ToArray(),gizmoEvent=editorGizmo.TakeEvent(),gizmoToolMode=editorGizmo.TakeMode()};var handleNode=string.IsNullOrEmpty(c.layoutNodeId)?null:composition?.nodes.FirstOrDefault(n=>n.id==c.layoutNodeId&&(n.kind=="world"||n.kind=="ui"||n.kind=="codeUI"||n.kind=="dialogue"));screenMedia.Select(c.mediaSelectedId,c.mediaEditable,c.mediaSnap,handleNode);if(w.timing!=null)w.timing.Add("stateApplyMs",CreatorExportProfiler.Elapsed(w.started));StartCoroutine(CompleteMediaState(w,reply));return; } catch(Exception e) { w.result=JsonUtility.ToJson(new Reply{id=w.command.id,ok=false,error=e.Message}); } CompleteWork(w); }
+  if(!string.IsNullOrEmpty(c.sceneId)&&c.sceneId.StartsWith("2d-")){SetBackground(c.sceneId);requestedSceneId="";}else{SetBackground("");if(!string.IsNullOrEmpty(c.sceneId))EnsureCachedScene(c.sceneId);requestedSceneId=c.sceneId??"";}if(!sceneBusy&&requestedSceneId!=currentSceneId)StartCoroutine(SwitchScene()); if(!string.IsNullOrEmpty(sceneError))throw new Exception(sceneError);var metrics=new List<PhysicsMetric>();if(Array.IndexOf(Environment.GetCommandLineArgs(),"-creator-proxy-diagnostics")>=0&&c.physicsEnabled){if(cloth)metrics.Add(GetPhysicsMetric("ttmr#base",cloth));if(mainHairCloth)metrics.Add(GetPhysicsMetric("ttmr#hair",mainHairCloth));foreach(var entry in copyPhysics)foreach(var solver in entry.Value.solvers)metrics.Add(GetPhysicsMetric(entry.Key+":"+solver.gameObject.name,solver));}var reply=new Reply{id=c.id,ok=true,sceneReady=!sceneBusy&&(string.IsNullOrEmpty(c.sceneId)||(c.sceneId.StartsWith("2d-")?backgroundId==c.sceneId:currentSceneId==c.sceneId)),sceneId=c.sceneId,physicsMetrics=metrics.ToArray(),gizmoEvent=editorGizmo.TakeEvent(),gizmoToolMode=editorGizmo.TakeMode()};var handleNode=string.IsNullOrEmpty(c.layoutNodeId)?null:composition?.nodes.FirstOrDefault(n=>n.id==c.layoutNodeId&&(n.kind=="world"||n.kind=="ui"||n.kind=="codeUI"||n.kind=="dialogue"));screenMedia.Select(c.mediaSelectedId,c.mediaEditable,c.mediaSnap,handleNode);if(w.timing!=null)w.timing.Add("stateApplyMs",CreatorExportProfiler.Elapsed(w.started));DumpLighting("state");StartCoroutine(CompleteMediaState(w,reply));return; } catch(Exception e) { w.result=JsonUtility.ToJson(new Reply{id=w.command.id,ok=false,error=e.Message}); } CompleteWork(w); }
 
  void CompleteWork(Work work) {
   work.done.Set();
@@ -292,7 +345,7 @@ w.result=JsonUtility.ToJson(new Reply{id=c.id,ok=true,gpuOutput=gpuVideoExport.O
    if(!shotWorker||!string.IsNullOrEmpty(sceneError)||c.frameWidth<16||c.frameHeight<16||c.frameWidth>1280||c.frameHeight>1280||c.frameWidth*c.frameHeight>921600)throw new Exception(sceneError??"Invalid shot capture");
    editorGizmo.SetVisible(false);storyEffects.Clear();
    var visible=body.GetComponentsInChildren<Renderer>(true).Concat(copies.Values.Where(x=>x).SelectMany(x=>x.GetComponentsInChildren<Renderer>(true))).ToArray();
-   shotFrames.Write(c.writeShot,storyEffects.World(cameraObject,c.frameWidth,c.frameHeight,visible,FitBackground));
+   shotFrames.Write(c.writeShot,RenderWorldLayer(c.frameWidth,c.frameHeight,visible));
   }catch(Exception ex){reply.ok=false;reply.error=ex.Message;}finally{storyEffects.Clear();editorGizmo.SetVisible(true);}
  }if(screenMedia.Error!=null){reply.ok=false;reply.error=screenMedia.Error;}if(reply.ok&&work.command.kind=="state-frame"){yield return CaptureGpuExportFrame(work);yield break;}work.result=JsonUtility.ToJson(reply);CompleteWork(work);}
  IEnumerator SwitchScene() {
@@ -300,7 +353,7 @@ w.result=JsonUtility.ToJson(new Reply{id=c.id,ok=true,gpuOutput=gpuVideoExport.O
   while(requestedSceneId!=currentSceneId) {
    string next=requestedSceneId; var old=!string.IsNullOrEmpty(currentSceneId)&&scenePaths.ContainsKey(currentSceneId)?SceneManager.GetSceneByPath(scenePaths[currentSceneId]):default(Scene);
    if(string.IsNullOrEmpty(next)){
-    SceneManager.SetActiveScene(gameObject.scene);linearRendering.ClearScene();currentSceneId="";sceneOriginalVisibility.Clear();classroomChairs.Clear();ApplySceneVisibility();
+    SceneManager.SetActiveScene(gameObject.scene);linearRendering.ClearScene();currentSceneId="";sceneOriginalVisibility.Clear();classroomChairs.Clear();ApplySceneVisibility();DumpLighting("clearScene");
     if(old.IsValid()&&old.isLoaded)yield return SceneManager.UnloadSceneAsync(old);
     sceneError=null;continue;
    }
@@ -308,13 +361,13 @@ w.result=JsonUtility.ToJson(new Reply{id=c.id,ok=true,gpuOutput=gpuVideoExport.O
    var scene=SceneManager.GetSceneByPath(scenePaths[next]); if(!scene.isLoaded){sceneError="Scene load failed";requestedSceneId=currentSceneId;break;}
    if(requestedSceneId!=next){yield return SceneManager.UnloadSceneAsync(scene);continue;}
    foreach(var rootObject in scene.GetRootGameObjects()) foreach(var cam in rootObject.GetComponentsInChildren<Camera>(true))cam.enabled=false;
-   SceneManager.SetActiveScene(scene); linearRendering.SetScene(scene); currentSceneId=next;sceneOriginalVisibility.Clear();classroomChairs.Clear();ApplySceneVisibility();try{ApplyClassroomChairs();sceneError=null;}catch(Exception ex){sceneError=ex.Message;}if(sceneError!=null){if(old.IsValid()&&old.isLoaded)yield return SceneManager.UnloadSceneAsync(old);sceneBusy=false;yield break;}
+   SceneManager.SetActiveScene(scene); linearRendering.SetScene(scene); currentSceneId=next;sceneOriginalVisibility.Clear();classroomChairs.Clear();ApplySceneVisibility();DumpLighting("sceneSet:"+next);try{ApplyClassroomChairs();sceneError=null;}catch(Exception ex){sceneError=ex.Message;}if(sceneError!=null){if(old.IsValid()&&old.isLoaded)yield return SceneManager.UnloadSceneAsync(old);sceneBusy=false;yield break;}
    if(old.IsValid()&&old.isLoaded)yield return SceneManager.UnloadSceneAsync(old);
   }
   sceneBusy=false;
  }
  void ApplySceneVisibility() {
-  linearRendering?.UpdateBackground(!string.IsNullOrEmpty(backgroundId),arrangementSceneVisible);
+  linearRendering?.UpdateBackground(!string.IsNullOrEmpty(backgroundId),arrangementSceneVisible,Separate2DBackground);
   if(string.IsNullOrEmpty(currentSceneId)||!scenePaths.ContainsKey(currentSceneId))return;
   var scene=SceneManager.GetSceneByPath(scenePaths[currentSceneId]);if(!scene.IsValid()||!scene.isLoaded)return;
   foreach(var r in scene.GetRootGameObjects().SelectMany(x=>x.GetComponentsInChildren<Renderer>(true))) { if(!sceneOriginalVisibility.ContainsKey(r))sceneOriginalVisibility[r]=r.forceRenderingOff; r.forceRenderingOff=!arrangementSceneVisible||!string.IsNullOrEmpty(backgroundId)||sceneOriginalVisibility[r]; }
@@ -642,11 +695,12 @@ w.result=JsonUtility.ToJson(new Reply{id=c.id,ok=true,gpuOutput=gpuVideoExport.O
   var go=new GameObject("Thumbnail Camera"); var cam=go.AddComponent<Camera>(); cam.CopyFrom(cameraObject); CreatorLinearRendering.ConfigureCamera(cam,linearRendering.Settings);cam.enabled=false; cam.targetTexture=null;
   RenderTexture rt=null; Texture2D image=null; var previous=RenderTexture.active;
   try {
+   if(target=="scene"&&!string.IsNullOrEmpty(backgroundId))linearRendering?.UpdateBackground(true,arrangementSceneVisible,false);
    foreach(var r in previousFlags.Keys)r.forceRenderingOff=true;
    if(target=="actor") { cam.clearFlags=CameraClearFlags.SolidColor; cam.backgroundColor=new Color(.18f,.2f,.23f,1); cam.fieldOfView=35; cam.transform.position=body.transform.position+new Vector3(0,1,3); cam.transform.LookAt(body.transform.position+new Vector3(0,1,0)); }
    else cam.transform.SetPositionAndRotation(cameraObject.transform.position,cameraObject.transform.rotation);
    rt=new RenderTexture(256,256,24,RenderTextureFormat.ARGBHalf,RenderTextureReadWrite.Linear);rt.antiAliasing=linearRendering.Settings.MsaaSamples;cam.targetTexture=rt;cam.Render();RenderTexture.active=rt;image=CreatorLinearRendering.ReadDisplay(rt);File.WriteAllBytes(Path.Combine(output,"thumbnail-"+target+".png"),image.EncodeToPNG());
-  } finally { RenderTexture.active=previous; cam.targetTexture=null; if(image)Destroy(image); if(rt){rt.Release();Destroy(rt);} Destroy(go); foreach(var item in previousFlags)if(item.Key)item.Key.forceRenderingOff=item.Value; editorGizmo.SetVisible(true); }
+  } finally { linearRendering?.UpdateBackground(!string.IsNullOrEmpty(backgroundId),arrangementSceneVisible,Separate2DBackground); RenderTexture.active=previous; cam.targetTexture=null; if(image)Destroy(image); if(rt){rt.Release();Destroy(rt);} Destroy(go); foreach(var item in previousFlags)if(item.Key)item.Key.forceRenderingOff=item.Value; editorGizmo.SetVisible(true); }
  }
  Avatar BuildAvatar(GameObject target) {
   var map=new Dictionary<string,string>{{"Hips","Hips"},{"Spine","Spine"},{"Chest","Spine1"},{"UpperChest","Spine2"},{"Neck","Neck"},{"Head","Head"},{"LeftShoulder","LeftShoulder"},{"LeftUpperArm","LeftArm"},{"LeftLowerArm","LeftForeArm"},{"LeftHand","LeftHand"},{"RightShoulder","RightShoulder"},{"RightUpperArm","RightArm"},{"RightLowerArm","RightForeArm"},{"RightHand","RightHand"},{"LeftUpperLeg","LeftUpLeg"},{"LeftLowerLeg","LeftLeg"},{"LeftFoot","LeftFoot"},{"LeftToes","LeftToeBase"},{"RightUpperLeg","RightUpLeg"},{"RightLowerLeg","RightLeg"},{"RightFoot","RightFoot"},{"RightToes","RightToeBase"}};
@@ -740,12 +794,19 @@ w.result=JsonUtility.ToJson(new Reply{id=c.id,ok=true,gpuOutput=gpuVideoExport.O
   coloredName=new Texture2D(width,height,TextureFormat.RGBA32,false);coloredName.SetPixels32(pixels);coloredName.Apply();coloredNameKey=key;return coloredName;
  }
  Texture CompositionMedia(string id,CreatorEffectLayer[] effects,int w,int h){var image=screenMedia.RenderItem(id,w,h);return storyEffects.ApplyLayers(storyEffects.Apply(image,"media",w,h),effects,w,h);}
+ RenderTexture RenderWorldLayer(int w,int h,Renderer[] actors,int scale=1){
+  Texture fixedBg=!string.IsNullOrEmpty(backgroundId)&&arrangementSceneVisible&&cameraObject.cullingMask!=0?backgroundTexture:null;
+  if(!fixedBg)return storyEffects.World(cameraObject,w,h,actors,FitBackground,scale);
+  suppressBackgroundPlane=true;
+  try{return storyEffects.World(cameraObject,w,h,actors,FitBackground,scale,fixedBg);}
+  finally{suppressBackgroundPlane=false;FitBackground();}
+ }
  RenderTexture RenderComposition(int w,int h,bool preview){
   using(CreatorExportProfiler.Measure("compositionMs")){
    var output=storyEffects.Blank(w,h);
    var actors=body.GetComponentsInChildren<Renderer>(true).Concat(copies.Values.Where(x=>x).SelectMany(x=>x.GetComponentsInChildren<Renderer>(true))).ToArray();
    foreach(var n in composition.nodes){Texture layer=null;
-    if(n.kind=="world"){if(preview)layer=shotFrames.Read(previewShot);if(!layer)using(CreatorExportProfiler.Measure("compositionWorldMs"))layer=storyEffects.World(cameraObject,w,h,actors,FitBackground,exportWorldScale);}
+    if(n.kind=="world"){if(preview)layer=shotFrames.Read(previewShot);if(!layer)using(CreatorExportProfiler.Measure("compositionWorldMs"))layer=RenderWorldLayer(w,h,actors,exportWorldScale);}
     else if(n.kind=="media"){using(CreatorExportProfiler.Measure("compositionMediaMs"))layer=CompositionMedia(n.id,n.effects,w,h);}
     else if(n.kind=="effect"){using(CreatorExportProfiler.Measure("compositionEffectMs")){output=storyEffects.Copy(storyEffects.ApplyLayers(output,n.effects,w,h),w,h);}continue;}
     else if(n.kind=="transition"){using(CreatorExportProfiler.Measure("compositionTransitionMs")){var left=storyEffects.Copy(storyEffects.TransformLayer(storyEffects.Mask(CompositionMedia(n.leftId,n.leftEffects,w,h),n.leftMasks,LayerQuad(n.leftId),w,h),n.leftLayout,w,h),w,h);var right=storyEffects.TransformLayer(storyEffects.Mask(CompositionMedia(n.rightId,n.rightEffects,w,h),n.rightMasks,LayerQuad(n.rightId),w,h),n.rightLayout,w,h);layer=storyEffects.Transition(left,right,n.transition,n.progress,w,h);}}
@@ -775,7 +836,7 @@ w.result=JsonUtility.ToJson(new Reply{id=c.id,ok=true,gpuOutput=gpuVideoExport.O
  RenderTexture RenderStoryContents(int width,int height,bool preview){
   if(composition!=null)return RenderComposition(width,height,preview);
   var actors=body.GetComponentsInChildren<Renderer>(true).Concat(copies.Values.Where(x=>x).SelectMany(x=>x.GetComponentsInChildren<Renderer>(true))).Distinct().ToArray();
-  var output=storyEffects.World(cameraObject,width,height,actors,FitBackground,exportWorldScale);
+  var output=RenderWorldLayer(width,height,actors,exportWorldScale);
   using(CreatorExportProfiler.Measure("storyMediaMs"))storyEffects.Overlay(output,screenMedia.Render(width,height),"media");
   float scale=Mathf.Min(width/960f,height/540f);Texture panel=null,name=null;
   if(subtitleStyle=="game"&&dialogueBackground&&dialogueFrame&&dialogueName){panel=DialoguePanel(Mathf.RoundToInt(width*.84f),Mathf.RoundToInt(height*.25f),scale);name=NameGradient(Mathf.RoundToInt(width*.84f*.44f),Mathf.RoundToInt(height*.07f),Mathf.RoundToInt(height*.07f)/(float)dialogueName.height);}
