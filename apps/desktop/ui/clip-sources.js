@@ -12,20 +12,24 @@ globalThis.CreatorClipSources = (() => {
 
   function picker(e, track, clip, config) {
     if (track?.locked) return e.notify('轨道已锁定');
-    const initial = e.state(), original = clip?.assetId, selectedClip = initial.selectedClip;
+    const audition = config.audition && e.audition?.(track,clip);
+    const show = audition ? audition.show : e.showModal, close = audition ? audition.close : e.closeModal;
+    const initial = e.state(), original = clip?.assetId ?? config.currentId, selectedClip = initial.selectedClip;
     const {key, title, hint, kinds, items, describe, prepare, apply} = config;
     const esc = e.esc, prefix = key + '-picker-', pageSize = 60;
     let chosen = original, page = 1, busy = false;
-    e.showModal(`<div class="modal-head"><div><h2>${esc(title)}</h2><p>${esc(clip?.name || config.context)}</p></div><button data-close class="icon-button" aria-label="关闭">×</button></div>
+    show(`<div class="modal-head"><div><h2>${esc(title)}</h2><p>${esc(clip?.name || config.context)}</p></div><button data-close class="icon-button" aria-label="关闭">×</button></div>
       <div class="modal-body"><p class="hint">${esc(hint)}</p><div class="field"><label for="${prefix}search">搜索素材</label>
       <input id="${prefix}search" class="input" placeholder="按名称或原始名称搜索，空格分隔关键词">
       ${kinds ? `<label for="${prefix}kind">素材类型</label><select id="${prefix}kind">${Object.entries(kinds).map(([id, label]) => `<option value="${esc(id)}">${esc(label)}</option>`).join('')}</select>` : ''}</div>
+      ${config.importImage ? `<button id="${prefix}import" class="top-button">从磁盘导入图片…</button>` : ''}
       <div id="${prefix}list" class="expression-picker-list" aria-label="候选素材"></div>
       <div class="motion-picker-pages"><button id="${prefix}prev">上一页</button><span id="${prefix}count" class="hint" aria-live="polite"></span><button id="${prefix}next">下一页</button></div>
       <p id="${prefix}choice" class="hint clip-source-choice" aria-live="polite"></p><p id="${prefix}error" class="error" role="alert"></p></div>
-      <div class="modal-actions"><button id="${prefix}cancel" class="top-button">取消</button><button id="${prefix}apply" class="solid-button">${clip ? '应用到片段' : '添加片段'}</button></div>`);
+      <div class="modal-actions"><button id="${prefix}cancel" class="top-button">取消</button><button id="${prefix}apply" class="solid-button">${esc(config.applyLabel || (clip ? '应用到片段' : '添加片段'))}</button></div>`);
     const field = suffix => document.getElementById(prefix + suffix);
     const list = field('list'), search = field('search'), kind = field('kind');
+    if(kind && config.initialKind)kind.value=config.initialKind;
     const candidates = () => items(kind?.value);
     const pickAttribute = 'data-' + key + '-pick';
 
@@ -47,7 +51,7 @@ globalThis.CreatorClipSources = (() => {
       field('apply').disabled = !chosen || chosen === original;
     }
     function checkTarget() {
-      if (!list.isConnected || document.querySelector('#overlay').classList.contains('hidden') ||
+      if (!list.isConnected || !audition && document.querySelector('#overlay').classList.contains('hidden') ||
           e.state() !== initial || initial.selectedClip !== selectedClip ||
           clip && (!initial.tracks.includes(track) || !track.clips.includes(clip) || clip.assetId !== original)) {
         throw Error(clip ? '工程或片段已改变，请重新选择素材' : '工程或选择已改变，请重新选择素材');
@@ -60,22 +64,55 @@ globalThis.CreatorClipSources = (() => {
       return asset;
     }
     function filterChanged() { page = 1; draw(); list.scrollTop = 0; }
+    const importButton=field('import');
+    if(importButton)importButton.onclick=async()=>{
+      if(busy)return;
+      busy=true;importButton.disabled=true;
+      try{
+        checkTarget();
+        const asset=await config.importImage();
+        if(!asset)return;
+        checkTarget();
+        chosen=asset.id;kind.value='image';search.value='';filterChanged();
+      }catch(error){if(list.isConnected)field('error').textContent=error.message;}
+      finally{busy=false;importButton.disabled=false;}
+    };
     search.oninput = filterChanged;
     if (kind) kind.onchange = () => {
-      if (!candidates().some(a => a.id === chosen)) chosen = original;
+      if (!candidates().some(a => a.id === chosen)) {chosen = original; preview();}
       filterChanged();
     };
     field('prev').onclick = () => { page--; draw(); list.scrollTop = 0; };
     field('next').onclick = () => { page++; draw(); list.scrollTop = 0; };
+    let previewRequest = 0;
+    async function preview() {
+      if(!audition || !chosen)return;
+      const request=++previewRequest, asset=e.assets().find(a=>a.id===chosen);
+      if(!asset)return;
+      field('choice').textContent='正在准备试演 · '+e.name(chosen);
+      try {
+        await audition.select(asset);
+        if(request===previewRequest && list.isConnected)field('choice').textContent='试演 · '+e.name(chosen);
+      }
+      catch(error){if(request===previewRequest && list.isConnected)field('error').textContent=error.message;}
+    }
     list.onclick = event => {
       const button = event.target.closest('[' + pickAttribute + ']');
-      if (button && !busy) { chosen = button.getAttribute(pickAttribute); field('error').textContent = ''; draw(); }
+      if (button && !busy) {
+        chosen = button.getAttribute(pickAttribute); field('error').textContent = ''; draw(); preview();
+        if(audition)list.querySelector('[aria-pressed="true"]')?.focus({preventScroll:true});
+      }
     };
-    field('cancel').onclick = e.closeModal;
+    if(audition)list.onkeydown=event=>{
+      if(!['ArrowDown','ArrowUp'].includes(event.key))return;
+      const next=event.key==='ArrowDown'?event.target.nextElementSibling:event.target.previousElementSibling;
+      if(next?.hasAttribute(pickAttribute)){event.preventDefault();next.click();list.querySelector('[aria-pressed="true"]')?.scrollIntoView({block:'nearest'});}
+    };
+    field('cancel').onclick = close;
     field('apply').onclick = async () => {
       if (busy || !chosen || chosen === original) return;
       busy = true;
-      const modal = list.closest('#modal');
+      const modal = list.closest('.actor-source-picker, #modal');
       modal.querySelectorAll('.modal-body button,.modal-body input,.modal-body select,.solid-button').forEach(el => el.disabled = true);
       try {
         checkTarget();
@@ -88,7 +125,7 @@ globalThis.CreatorClipSources = (() => {
         apply(current, prepared);
         if (followName) clip.name = e.name(current.id);
         e.remember(before);
-        e.closeModal();
+        close();
         e.render();
       } catch (error) {
         if (list.isConnected) field('error').textContent = error.message;
@@ -97,11 +134,13 @@ globalThis.CreatorClipSources = (() => {
         if (list.isConnected) {
           search.disabled = false;
           if (kind) kind.disabled = false;
+          if (importButton) importButton.disabled = false;
           draw();
         }
       }
     };
     draw();
+    preview();
     search.focus();
   }
   return {card, picker};

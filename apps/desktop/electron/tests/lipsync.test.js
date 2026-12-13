@@ -99,3 +99,31 @@ test('持续发声时循环采样表情专用曲线，拖动和分割后仍取�
   assert.deepEqual(sample(.75),sample(.25,.5));assert.equal(sample(.25)[brow],.8);
   assert.deepEqual(sample(.25,0,0),{[smile]:1,[brow]:.8});
 });
+
+test('固定表情在情绪对白中反复开合，停顿恢复原嘴形',()=>{
+  const {combineFaceLayers}=require('../../ui/lipsync');
+  const held='b_mouth.mouth_010',open='b_mouth.mouth_001',brow='b_brow.brow_001';
+  const period=11/30;
+  const profile={trigger:held,weight:1,curves:[{shape:held,keys:[[0,100,0,0],[period,100,0,0]]}]};
+  const base=[{name:held,weight:.85},{name:brow,weight:.56}];
+  const at=(cycleTime,weight=.75,supports)=>Object.fromEntries(combineFaceLayers(
+    [...base,{name:open,weight,emotion:true,cycleTime}],[profile],supports
+  ).map(layer=>[layer.name,layer.weight]));
+  for(const time of [period/2,1.5*period]){
+    const peak=at(time);
+    assert.ok(peak[open]>.6 && peak[held]>.2 && peak[held]<.25);
+    assert.equal(peak[brow],.56);
+  }
+  assert.equal(at(period)[held],.85);
+  assert.equal(at(period)[open],0);
+  assert.deepEqual(at(period/2,0),{[held]:.85,[brow]:.56});
+  assert.deepEqual(at(period/2,.75,name=>name!==open),{[held]:.85,[brow]:.56});
+});
+
+test('首尾数值相等但切线有运动的原版嘴形仍使用原曲线',()=>{
+  const held='b_mouth.mouth_010',open='b_mouth.mouth_001';
+  const curves=[{shape:held,keys:[[0,80,0,-80],[1,80,80,0]]}];
+  const layers=[{name:held,weight:1},{name:open,weight:1,emotion:true,cycleTime:.5}];
+  const result=combineFaceLayers(layers,[{trigger:held,weight:1,curves}]);
+  assert.deepEqual(result,[{name:held,weight:.6}]);
+});

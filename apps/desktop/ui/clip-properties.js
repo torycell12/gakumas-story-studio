@@ -57,5 +57,6 @@
     }
     return true;
   }
-  return {shapes,mask,validateMasks,sound,sourceLength,newLength,retime};
+  const subtitleFonts={default:"默认（微软雅黑）","noto-sans":"思源黑体（Noto Sans CJK）","noto-serif":"思源宋体（Noto Serif CJK）",wenkai:"霞鹜文楷"};
+  return {subtitleFonts,shapes,mask,validateMasks,sound,sourceLength,newLength,retime};
 });

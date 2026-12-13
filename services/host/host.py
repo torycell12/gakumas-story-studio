@@ -114,6 +114,7 @@ def main():
     except (OSError,ValueError,KeyError,TypeError) as error:
         print('游戏资源别名表未载入：'+str(error),file=sys.stderr)
         game_alias_rows={}
+    palette_script=(b'globalThis.CreatorDialoguePalette='+(runtime_paths.UI/'dialogue-palette.json').read_bytes()+b';\n'+(runtime_paths.UI/'character-colors.js').read_bytes())
     alias_script=(runtime_paths.UI/'game-asset-aliases.js').read_bytes()+b'\nglobalThis.CreatorGameAliasRows='+json.dumps(game_alias_rows,ensure_ascii=False,separators=(',',':')).encode('utf8')+b';'
     bundles = view / 'characters'
     args.motion = cache_motions['shy']
@@ -517,10 +518,21 @@ def main():
                     prefix = '/' + token + '/ui/'
                     if not self.path.startswith(prefix): return self.send_error(404)
                     name = self.path[len(prefix):].split('?', 1)[0] or 'index.html'
-                    if name not in ('story-timeline.js', 'story-editor.js', 'story-voice.js', 'notifications.js', 'export-queue.js', 'post-effects.js', 'post-effects-editor.js', 'settings-file-links.js','color-inputs.js','character-colors.js','character-color-editor.js','code-ui.js', 'code-ui-preview.js', 'composition.js', 'composition-editor.js', 'audio-effects-preview.js', 'panel-selection.js', 'project-removal.js', 'timeline-edit.js', 'timeline-groups.js', 'screen-media.js', 'screen-media-editor.js', 'render-settings.js', 'ui-transition-graph.js', 'ui-transition-engine.js', 'ui-transitions.js', 'ui-transition-editor.js', 'animation-layers.js', 'gaze.js', 'gaze-editor.js', 'clip-sources.js', 'clip-properties.js', 'clip-properties-editor.js', 'shot-preview.js', 'animation-layer-ui.js', 'asset-settings.js', 'scene-catalog.js', 'index.html', 'styles.css', 'desktop.css', 'controls.css', 'asset-settings.css', 'layout-responsive.css', 'task-progress.js', 'lipsync.js', 'fades.js', 'classroom-props.js', 'app.js', 'motion-names.js', 'game-asset-aliases.js', 'pronunciation.js', 'layout-schema.js', 'layout.js', 'embed.js'):
+                    if name in ('NotoSansCJKsc-Regular.otf','NotoSerifCJKsc-Regular.otf','LXGWWenKai-Regular.ttf'):
+                        directory=runtime_paths.ROOT/'resources/dialogue-fonts'
+                        if not directory.is_dir():directory=runtime_paths.ROOT/'unity/CreatorPlayer/Assets/Resources/DialogueFonts'
+                        file=directory/name
+                        if not file.is_file():return self.send_error(404)
+                        self.send_response(200);self.send_header('Content-Type','font/'+file.suffix[1:]);self.send_header('Content-Length',str(file.stat().st_size));self.end_headers()
+                        with file.open('rb') as font:
+                            while chunk:=font.read(65536):self.wfile.write(chunk)
+                        return
+                    if name not in ('dialogue-runs.js','dialogue-editor.js','story-timeline.js', 'story-editor.js', 'story-voice.js', 'notifications.js', 'export-queue.js', 'post-effects.js', 'post-effects-editor.js', 'settings-file-links.js','color-inputs.js','character-colors.js','character-color-editor.js','code-ui.js', 'code-ui-preview.js', 'composition.js', 'composition-editor.js', 'audio-effects-preview.js', 'panel-selection.js', 'project-removal.js', 'timeline-edit.js', 'timeline-groups.js', 'screen-media.js', 'screen-media-editor.js', 'render-settings.js', 'ui-transition-graph.js', 'ui-transition-engine.js', 'ui-transitions.js', 'ui-transition-editor.js', 'animation-layers.js','actor-audition.js', 'gaze.js', 'gaze-editor.js', 'clip-sources.js', 'clip-properties.js', 'clip-properties-editor.js', 'shot-preview.js', 'animation-layer-ui.js', 'asset-settings.js', 'scene-catalog.js', 'index.html', 'styles.css', 'desktop.css', 'controls.css', 'asset-settings.css', 'layout-responsive.css', 'task-progress.js', 'lipsync.js', 'fades.js', 'classroom-props.js', 'app.js', 'motion-names.js', 'game-asset-aliases.js', 'pronunciation.js', 'layout-schema.js', 'layout.js', 'embed.js'):
                         return self.send_error(404)
                     if name=='game-asset-aliases.js':
                         data=alias_script
+                    elif name=='character-colors.js':
+                        data=palette_script
                     elif name=='scene-catalog.js':
                         data=('globalThis.CreatorSceneCatalog='+json.dumps(background_entries,ensure_ascii=False)+';').encode('utf8')
                     elif name=='classroom-props.js':
@@ -545,7 +557,7 @@ def main():
                         if endpoint == 'shot-sample':
                             if not shot_cache or export_job is not None:
                                 raise ValueError('当前无法生成拍摄缓存')
-                            reply = shot_cache.sample(message)
+                            reply = shot_cache.sample(message, library_root)
                         elif endpoint == 'state':
                             message.pop('writeShot', None)
                             message['readShot'] = shot_cache.lookup(message.get('readShot')) if shot_cache and export_job is None else None
@@ -558,6 +570,7 @@ def main():
                             if profiling and not (player.parent/'creator-export-profile-v1').is_file():raise ValueError('Player 不支持导出计时')
                             dedicated_effects.validate_message(message,(player.parent/'creator-dedicated-effects-v2').is_file(),(player.parent/'creator-thought-filter-v1').is_file())
                             message['token'] = token
+                            visual_media.resolve_scene_image(library_root,message)
                             message['mediaDraws'] = visual_media.resolve_draws(library_root,message.get('mediaDraws',[]))
                             data = (json.dumps(message, allow_nan=False, separators=(',', ':')) + '\n').encode()
                             prepared_at = time.perf_counter()
@@ -624,6 +637,7 @@ def main():
                                 from export_queue import require_session,frames as queue_frames,consume
                                 require_session(export_job,message)
                                 def prepare_queue_frame(packet):
+                                    visual_media.resolve_scene_image(library_root,packet)
                                     dedicated_effects.validate_message(packet,(player.parent/'creator-dedicated-effects-v2').is_file(),(player.parent/'creator-thought-filter-v1').is_file())
                                     packet['mediaDraws']=visual_media.resolve_draws(library_root,packet.get('mediaDraws',[]))
                                 packets=queue_frames(export_job,message,token,prepare_queue_frame) if endpoint=='export-enqueue' else []
@@ -637,6 +651,7 @@ def main():
                             from export_diagnostics import merged_frame_request
                             request=merged_frame_request(message.get('state'),request,export_job.merged_frame)
                             if export_job.merged_frame:
+                                visual_media.resolve_scene_image(library_root,request)
                                 dedicated_effects.validate_message(request,(player.parent/'creator-dedicated-effects-v2').is_file(),(player.parent/'creator-thought-filter-v1').is_file())
                                 request['mediaDraws']=visual_media.resolve_draws(library_root,request.get('mediaDraws',[]))
                             prepared_at = time.perf_counter()

@@ -5,6 +5,10 @@ contextBridge.exposeInMainWorld('projectAPI', Object.freeze({
   open: () => ipcRenderer.invoke('project:open'),
   startup: () => ipcRenderer.invoke('project:startup'),
   startupDone: applied => ipcRenderer.invoke('project:startup-done',Boolean(applied)),
+  listenForProjects: () => ipcRenderer.send('project:listen'),
+  onExternalOpen: callback => ipcRenderer.on('project:external-open', () => callback()),
+  registerAssociation: () => ipcRenderer.invoke('project:register-association'),
+  openDefaultApps: () => ipcRenderer.invoke('project:default-apps'),
   chooseVideo: () => ipcRenderer.invoke('video:choose'),
   windowMetrics: () => ipcRenderer.invoke('window:metrics'),
   edit: name => ipcRenderer.send('app:edit', name),
@@ -51,6 +55,7 @@ contextBridge.exposeInMainWorld('assetAPI',Object.freeze({
  restoreAudio:asset=>ipcRenderer.invoke('assets:restore-audio',asset),
  pathForFile:file=>webUtils.getPathForFile(file),
  importDropped:(paths,projectId)=>ipcRenderer.invoke('assets:drop',paths,projectId),
+ chooseSceneImage:projectId=>ipcRenderer.invoke('assets:choose-scene-image',projectId),
  choose:projectId=>ipcRenderer.invoke('assets:choose',projectId)
 }));
 

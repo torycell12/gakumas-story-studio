@@ -60,3 +60,35 @@ test('两种视图分别保留折叠状态，轨道重排只在同人物同类�
   assert.ok(!G.flatten(byType,folds,known).some(r=>r.track?.type==='audio'));
   for(const groups of [byType,byPerson])assert.deepEqual(G.peers(groups,'a-overlay').map(t=>t.id),['a-base','a-overlay']);
 });
+test('按类别时角色和署名说话人直接使用实轨；折叠只隐藏额外轨道',()=>{
+  const s=fixture(),groups=G.build(s,'type'),folds=new Map();
+  const animation=groups.find(g=>g.key==='type:animation'),a=actor(animation.children,'甲');
+  const rows=()=>G.flatten(groups,folds);
+  const initial=rows();
+  for(const [id,name] of [['a-base','甲'],['a-face','甲'],['a-audio','甲'],['producer-audio','制作人']]){
+    const row=initial.find(r=>r.track?.id===id);
+    assert.equal(row.personGroup.title,name);assert.equal(row.depth,1);
+    assert.ok(!initial.some(r=>r.group&&r.key===row.personGroup.key));
+  }
+  assert.ok(initial.some(r=>r.group&&r.title==='公共 / 未指定人物'));
+  assert.equal(initial.find(r=>r.track?.id==='a-overlay').depth,2);
+  folds.set(a.key,true);
+  assert.ok(rows().some(r=>r.track?.id==='a-base'&&r.collapsed));
+  assert.ok(!rows().some(r=>r.track?.id==='a-overlay'));
+  G.reveal(groups,'a-overlay',folds);
+  assert.ok(rows().some(r=>r.track?.id==='a-overlay'));
+  folds.set(animation.key,true);
+  assert.ok(!rows().some(r=>r.track?.id==='a-base'));
+});
+test('旧轨道和挂在轨道上方的画面保留原数据与顺序，画面不会被选为角色首轨',()=>{
+  const s=fixture(),face=s.tracks.find(t=>t.id==='a-face');
+  delete face.layerRole;
+  s.tracks.push({id:'picture',type:'media',timelineAnchor:face.id,clips:[]});
+  const groups=G.build(s,'type'),folds=new Map(),rows=G.flatten(groups,folds);
+  const index=rows.findIndex(r=>r.track===face);
+  assert.equal(rows[index].personGroup.title,'甲');assert.equal(rows[index-1].track.id,'picture');
+  folds.set(rows[index].personGroup.key,true);
+  assert.ok(G.flatten(groups,folds).some(r=>r.track===face));
+  assert.ok(!G.flatten(groups,folds).some(r=>r.track?.id==='picture'));
+  assert.equal(face.layerRole,undefined);
+});

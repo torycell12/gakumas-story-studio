@@ -34,7 +34,14 @@
       if(u.kind==='dialogue'){
         if(!validId(u.dialogueId)||ds.has(u.dialogueId)||!s.dialogues.some(d=>d.id===u.dialogueId))fail('工程格式无效：剧情对白引用');ds.add(u.dialogueId);
         const linked=rows(s).filter(r=>r.clip.dialogue===u.dialogueId);
-        if(linked.filter(r=>r.track.type==='audio').length!==1||linked.filter(r=>r.track.type==='dialogue').length!==1||linked.some(r=>(r.clip.sourceOffset||0)!==0))fail('剧情对白需要一段完整语音和一段字幕，请先整理拆分的片段');
+        const audio=linked.filter(r=>r.track.type==='audio').map(r=>r.clip);
+        const segmented=audio.some(c=>c.partIndex!==undefined);
+        if(segmented){
+          const ordered=[...audio].sort((a,b)=>a.partIndex-b.partIndex);let end=0;
+          for(const [i,c] of ordered.entries()){if(c.partIndex!==i||!finite(c.partOffset)||c.partOffset<end-1e-6||!finite(c.len)||c.len<=0||!c.assetId)fail('分段配音的顺序、时长或音频无效');end=c.partOffset+c.len;}
+          if(end>u.contentLength+1e-6)fail('剧情时长不足以容纳全部配音段');
+        }
+        if((!segmented&&audio.length!==1)||linked.filter(r=>r.track.type==='dialogue').length!==1||linked.some(r=>(r.clip.sourceOffset||0)!==0))fail('剧情对白需要一段完整语音和一段字幕，请先整理拆分的片段');
       }else if(u.dialogueId!==undefined)fail('工程格式无效：非对白段落');
     }
     function anchor(a){if(!a||!(ids.has(a.unitId)||a.unitId==='@story')||!['start','speechStart','speechEnd','end'].includes(a.edge)||!finite(a.offset)||Math.abs(a.offset)>3600)fail('工程格式无效：剧情时间绑定');}
@@ -48,13 +55,13 @@
   function validateLayout(s){
     validate(s);if(!s.story)return;const map=schedule(s),all=rows(s),audio=new Map(all.filter(r=>r.track.type==='audio').map(r=>[r.clip.id,r.clip]));
     for(const {track,clip:c} of all){let start,end;const u=unitFor(s,c.dialogue),lipAudio=audio.get(c.lipSyncSource?.audioClipId);
-      if(u){const p=map.get(u.id);start=track.type==='audio'?p.speechStart:p.start;end=track.type==='audio'?p.speechEnd:p.end;}
+      if(u){const p=map.get(u.id);start=track.type==='audio'?p.speechStart+(c.partOffset||0):p.start;end=c.partIndex!==undefined?start+c.len:track.type==='audio'?p.speechEnd:p.end;}
       else if(c.storyTiming){start=q(s,anchorTime(map,c.storyTiming.start));if(c.storyTiming.end)end=q(s,anchorTime(map,c.storyTiming.end));}
       else if(lipAudio&&unitFor(s,lipAudio.dialogue)){start=lipAudio.start;end=lipAudio.start+lipAudio.len;}
       if(start!==undefined&&!near(start,c.start)||end!==undefined&&!near(end,c.start+c.len))fail('工程中的剧情排时不一致：“'+c.name+'”');
     }
   }
-  function signature(s,track,c,d){return JSON.stringify([s.projectId,s.globalSettings?.fps||30,track.target,c.start,c.len,c.sourceOffset||0,c.volume??1,c.fadeIn||0,c.fadeOut||0,d.id,d.voice]);}
+  function signature(s,track,c,d){return JSON.stringify([s.projectId,s.globalSettings?.fps||30,track.target,c.start,c.len,c.sourceOffset||0,c.volume??1,c.fadeIn||0,c.fadeOut||0,d.id,c.assetId||d.voice]);}
   function resize(s,c,start,len){
     len=q(s,len);start=q(s,start);if(start< -1e-6||len<frame(s)-1e-6||start+len>3600+1e-6)fail('“'+c.name+'”绑定后的时间无效');
     if(!near(len,c.len)){
@@ -75,7 +82,7 @@
     validate(s);const next=clone(s),map=schedule(next),old=new Map(rows(baseline).map(r=>[r.clip.id,r])),all=rows(next);
     for(const {track,clip:c} of all){
       const u=unitFor(next,c.dialogue);
-      if(u){const p=map.get(u.id);resize(next,c,track.type==='audio'?p.speechStart:p.start,track.type==='audio'?p.speechEnd-p.speechStart:p.end-p.start);}
+      if(u){const p=map.get(u.id);resize(next,c,track.type==='audio'?p.speechStart+(c.partOffset||0):p.start,c.partIndex!==undefined?c.len:track.type==='audio'?p.speechEnd-p.speechStart:p.end-p.start);}
       else if(c.storyTiming){const b=c.storyTiming,start=anchorTime(map,b.start),end=b.end?anchorTime(map,b.end):start+c.len;resize(next,c,start,end-start);}
     }
     const audio=new Map(all.filter(r=>r.track.type==='audio').map(r=>[r.clip.id,r]));

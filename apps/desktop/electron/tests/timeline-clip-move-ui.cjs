@@ -16,9 +16,13 @@ module.exports = async function ({win,js,snapshot,load,doc}) {
   const mouse=(type,x,y)=>win.webContents.debugger.sendCommand('Input.dispatchMouseEvent',
     {type,x,y,button:'left',buttons:type==='mouseReleased'?0:1,clickCount:type==='mouseMoved'?0:1});
   async function drag(id,target,shift=0,cancel=false){
+    const source=row(await get(),id).id;
     await js(`q('#tab-timeline').click();
       for(let b=q('[data-group-toggle][aria-expanded="false"]');b;b=q('[data-group-toggle][aria-expanded="false"]'))b.click();
-      q('[data-clip="'+${JSON.stringify(id)}+'"]').scrollIntoView({block:'center',inline:'center'});`);
+      q('[data-track="'+${JSON.stringify(source)}+'"]').scrollIntoView({block:'center'});`);
+    // Clip nodes are virtualized until their track is visible.
+    await frames();
+    await js(`q('[data-clip="'+${JSON.stringify(id)}+'"]').scrollIntoView({block:'center',inline:'center'});`);
     await frames();
     const start=await js(`(()=>{const el=q('[data-clip="'+${JSON.stringify(id)}+'"]'),r=el.getBoundingClientRect(),lane=q('#ruler').getBoundingClientRect();
       const x=Math.round(r.left+r.width*.42),y=Math.round(r.top+r.height/2);

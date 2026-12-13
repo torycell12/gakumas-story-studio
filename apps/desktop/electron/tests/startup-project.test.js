@@ -5,6 +5,10 @@ const file=path.resolve('测试工程 空格.json');
 test('启动参数支持含空格和中文的绝对路径；未指定时保持空工程',()=>{
   assert.equal(projectFile(['electron','app','--project',file]),file);
   assert.equal(projectFile(['--project='+file]),file);
+  const associated=path.resolve('我的工程 (剪辑) & 预览.GSSPROJ');
+  assert.equal(projectFile(['GSS.exe',associated]),associated);
+  assert.equal(projectFile(['GSS.exe','--project',associated]),associated);
+  assert.throws(()=>projectFile([associated,'--project',file]),/一个启动工程/);
   assert.equal(projectFile(['electron','app']),null);
 });
 test('缺失、相对路径、错误扩展名或重复工程参数明确报错',()=>{

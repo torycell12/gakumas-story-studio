@@ -4,6 +4,13 @@
  const ranges={anchorX:[0,1],anchorY:[0,1],pivotX:[0,1],pivotY:[0,1],x:[-10,10],y:[-10,10],width:[.001,10],height:[.001,10],scale:[.001,20],scaleX:[.001,20],scaleY:[.001,20],rotation:[-36000,36000],opacity:[0,1],cropLeft:[0,.99],cropRight:[0,.99],cropTop:[0,.99],cropBottom:[0,.99]};
  const animated=['x','y','width','height','scale','scaleX','scaleY','rotation','opacity'];
  const isVisual=a=>a&&['贴图','视频'].includes(a.type);
+ const imageKey=/^2d-image-([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$/i;
+ const imageAssetId=sceneId=>imageKey.exec(sceneId)?.[1];
+ function imageSceneId(asset){
+  if(asset?.type!=='贴图'||!['shared','project'].includes(asset.scope)||!['.png','.jpg','.jpeg','.webp','.gif'].includes(asset.extension))return null;
+  const key='2d-image-'+asset.id;
+  return imageKey.test(key)?key:null;
+ }
  function validateLayout(layout){if(!layout||typeof layout!=='object'||Array.isArray(layout))throw Error('画面布局无效');for(const [k,v] of Object.entries(layout)){if(ranges[k]){if(!Number.isFinite(v)||v<ranges[k][0]||v>ranges[k][1])throw Error('画面参数超出范围：'+k);}else if(k==='fit'){if(!['contain','cover','stretch'].includes(v))throw Error('画面适配方式无效');}else if(['lockAspect','flipX','flipY'].includes(k)){if(typeof v!=='boolean')throw Error('画面开关无效');}else throw Error('未知画面参数：'+k);}const l={...defaults,...layout};if(l.cropLeft+l.cropRight>=.999||l.cropTop+l.cropBottom>=.999)throw Error('裁剪后必须保留画面');return l;}
  function sample(keys,time,fallback){if(!keys?.length)return fallback;if(time<=keys[0].time)return keys[0].value;for(let i=1;i<keys.length;i++)if(time<=keys[i].time){const a=keys[i-1],b=keys[i],t=(time-a.time)/(b.time-a.time);return a.value+(b.value-a.value)*t;}return keys[keys.length-1].value;}
  function layout(object,clip,time=0){const l={...defaults,...object?.mediaLayout,...clip?.mediaLayout};for(const [k,v] of Object.entries(clip?.mediaKeys||{}))l[k]=sample(v,time,l[k]);return validateLayout(l);}
@@ -31,5 +38,5 @@
  function sourceTime(c,time,info){let t=(time-c.start)*(c.mediaRate||1)+(c.sourceOffset||0);if(c.loop&&info.duration>0)t=((t%info.duration)+info.duration)%info.duration;return Math.max(0,Math.min(t,Math.max(0,info.duration-1/(info.fps||30))));}
  function slice(keys,start,length){const result={};for(const [k,a] of Object.entries(keys||{})){if(!a.length)continue;result[k]=[{time:0,value:sample(a,start)},...a.filter(v=>v.time>start+1e-7&&v.time<start+length-1e-7).map(v=>({...v,time:v.time-start})),{time:length,value:sample(a,start+length)}];}return result;}
  function preset(name){const l={...defaults};if(['left','center','right'].includes(name))l.anchorX={left:.22,center:.5,right:.78}[name];if(name==='full')Object.assign(l,{anchorX:.5,anchorY:.5,pivotX:.5,pivotY:.5,width:1,height:1,fit:'cover'});if(name==='corner')Object.assign(l,{anchorX:1,anchorY:1,pivotX:1,pivotY:1,x:-.025,y:-.025,width:.3,height:.3});return l;}
- return {defaults,ranges,animated,newLayer,newTrack,keepLayout,linkedSoundTrack,isVisual,validateLayout,validateClip,sample,layout,quad,sourceTime,editedOffset,validateInfo,slice,preset};
+ return {defaults,ranges,animated,newLayer,newTrack,keepLayout,linkedSoundTrack,isVisual,imageSceneId,imageAssetId,validateLayout,validateClip,sample,layout,quad,sourceTime,editedOffset,validateInfo,slice,preset};
 });

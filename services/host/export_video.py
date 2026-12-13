@@ -13,11 +13,53 @@ import struct
 import tempfile
 import zlib
 import wave
+from functools import lru_cache
 from pathlib import Path
+import runtime_paths
 
 UUID = re.compile(r'^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$', re.I)
 MAX_AUDIO_CLIPS = 10000
 AUDIO_BATCH_INPUTS = 32
+
+# Stable project IDs, libass family names and files shipped by the Player.
+SUBTITLE_FONTS = {
+    'noto-sans': ('Noto Sans CJK SC','NotoSansCJKsc-Regular.otf'),
+    'noto-serif': ('Noto Serif CJK SC','NotoSerifCJKsc-Regular.otf'),
+    'wenkai': ('LXGW WenKai','LXGWWenKai-Regular.ttf'),
+}
+
+def prepare_subtitle_fonts(captions, directory):
+    ids={cue.get('subtitleFont','default') for cue in captions}-{'default'}
+    ids.update(r.get('font','default') for cue in captions for r in cue.get('runs',[]) if r.get('font','default')!='default')
+    if not ids:return None
+    if ids-SUBTITLE_FONTS.keys():raise ValueError('不支持的字幕字体')
+    source=runtime_paths.ROOT/'resources/dialogue-fonts'
+    if not source.is_dir():source=runtime_paths.ROOT/'unity/CreatorPlayer/Assets/Resources/DialogueFonts'
+    temp=tempfile.TemporaryDirectory(prefix='subtitle-fonts-',dir=directory)
+    try:
+        for key in ids:
+            filename=SUBTITLE_FONTS[key][1]
+            target=Path(temp.name)/filename
+            try:os.link(source/filename,target)
+            except OSError:shutil.copyfile(source/filename,target)
+    except Exception:
+        temp.cleanup()
+        raise
+    return temp
+
+@lru_cache(maxsize=1)
+def dialogue_palettes():
+    entries=json.loads((runtime_paths.UI/'dialogue-palette.json').read_text('utf8'))
+    by_name={}
+    for key,entry in entries.items():
+        colors=entries[entry.get('uses',key)]['colors']
+        for name in [key,*entry['names']]:
+            by_name[''.join(name.split()).lower()]=colors
+    return by_name
+
+def default_dialogue_colors(speaker):
+    palettes=dialogue_palettes()
+    return palettes.get(''.join(speaker.split()).lower(),palettes['other'])
 
 def number(x, minimum, maximum):
     if isinstance(x, bool) or not isinstance(x, (int, float)) or not math.isfinite(x) or not minimum <= x <= maximum:
@@ -45,6 +87,21 @@ def assert_video_destination(parent, library_root):
 def ass_time(value):
     cs=round(value*100); h,cs=divmod(cs,360000); m,cs=divmod(cs,6000); s,cs=divmod(cs,100)
     return f'{h}:{m:02}:{s:02}.{cs:02}'
+
+def styled_ass(runs,visible,base_size,default_ink):
+    if not runs:return ass_text(visible)
+    chunks=[];remaining=len(visible)
+    for r in runs:
+        if not remaining:break
+        text=r['text'][:remaining];remaining-=len(text)
+        font=r.get('font','default')
+        family='Microsoft YaHei' if font=='default' else SUBTITLE_FONTS[font][0]
+        size=round(base_size*number(r.get('size',100),50,200)/100)
+        hex_ink=r.get('color') or default_ink
+        if not isinstance(hex_ink,str) or not re.fullmatch(r'#[0-9a-fA-F]{6}',hex_ink):raise ValueError('字幕颜色无效')
+        ink=bytes.fromhex(hex_ink[1:])
+        chunks.append(r'{\fn'+family+r'\fs'+str(size)+r'\c&H'+''.join(f'{v:02X}' for v in reversed(ink))+'&}'+ass_text(text))
+    return ''.join(chunks)
 
 def ass_text(value):
     if not isinstance(value,str) or len(value)>500: raise ValueError('Invalid subtitle text')
@@ -197,7 +254,7 @@ def sliced_png(ffmpeg, source, destination, width, height, borders, scale, gradi
 
 class VideoExport:
     def __init__(self, config, root, directory, dialogue_assets=None, *, gpu_input=None):
-        self.directory=Path(directory); self.root=Path(root).resolve(); self.proc=None; self.log=None; self.output=None; self.temp=None; self.audio_directory=None
+        self.directory=Path(directory); self.root=Path(root).resolve(); self.proc=None; self.log=None; self.output=None; self.temp=None; self.font_directory=None; self.audio_directory=None
         self.gpu_input=None;self.gpu_sidecar=None;self.gpu_completed=0
         self.native_post=config.get('nativePostEffects',False) is True
         self.native_ui=config.get('nativeUI',False) is True;self.ui_frames=[];self.ui_files={}
@@ -281,8 +338,7 @@ class VideoExport:
                     if not isinstance(value,str) or not re.fullmatch(r'#[0-9a-fA-F]{6}',value):raise ValueError('对白姓名条颜色无效')
                     return tuple(int(value[i:i+2],16) for i in (1,3,5))
                 def cue_colors(c):
-                    speaker=c.get('speaker','')
-                    default=('#20a9e5','#78e3d6') if any(x in speaker for x in ('手毬','手鞠','てまり')) else ('#54566c','#54566c') if any(x in speaker for x in ('燐羽','りんは')) else ('#57576d','#57576d')
+                    default=default_dialogue_colors(c.get('speaker',''))
                     return color(c.get('nameColor',default[0])),color(c.get('nameColorEnd',default[1]))
                 def enabled(cues):return '+'.join('(gte(t,%.6f)*lt(t,%.6f))'%(number(c.get('start'),0,self.duration),min(number(c.get('end'),0,3600),self.duration)) for c in cues)
                 image_index=1+len(audio_labels)
@@ -305,8 +361,12 @@ class VideoExport:
                 subtitle=f'Style: Subtitle,Microsoft YaHei,{max(16,round(self.height*.033))},&H00FFFFFF,&H000000FF,&H00000000,&H99000000,0,0,0,0,100,100,0,0,1,2,0,2,{round(self.width*.09)},{round(self.width*.09)},{round(self.height*.06)},1'
                 game_style=f'Style: Game,Microsoft YaHei,{max(14,round(self.height*.045))},&H00333333,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1'
                 ass='[Script Info]\nScriptType: v4.00+\nPlayResX: '+str(self.width)+'\nPlayResY: '+str(self.height)+'\nWrapStyle: 0\n\n[V4+ Styles]\nFormat: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,Bold,Italic,Underline,StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,MarginV,Encoding\n'+style+'\n'+subtitle+'\n'+game_style+'\n\n[Events]\nFormat: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text\n'
+                self.font_directory=prepare_subtitle_fonts(captions,self.directory)
+                fonts_option=':fontsdir='+Path(self.font_directory.name).name if self.font_directory else ''
                 events=0
                 for cue in captions:
+                    font=SUBTITLE_FONTS.get(cue.get('subtitleFont'))
+                    font_tag=r'{\fn'+font[0]+'}' if font else ''
                     start=number(cue.get('start'),0,self.duration); end=number(cue.get('end'),0,3600)
                     if end<=start: continue
                     speaker=ass_text(cue.get('speaker',''));text=cue.get('text','');ass_text(text)
@@ -315,6 +375,9 @@ class VideoExport:
                     rate=number(cue.get('revealRate',12),1,60);origin=number(cue.get('origin',start),0,self.duration)
                     if origin>start:raise ValueError('Invalid dialogue timing')
                     style_name='Default' if mode=='box' else 'Subtitle' if mode=='subtitle' else 'Game';end=min(end,self.duration)
+                    runs=cue.get('runs',[])
+                    if not isinstance(runs,list) or len(runs)>500 or runs and ''.join(r['text'] for r in runs)!=text:raise ValueError('字幕分段与正文不匹配')
+                    base_size=max(14,round(self.height*.045)) if mode=='game' else max(16,round(self.height*.033))
                     points=[start]
                     if typing:points.extend(origin+i/rate for i in range(1,len(text)) if start<origin+i/rate<end)
                     points.append(end)
@@ -323,13 +386,14 @@ class VideoExport:
                         if events>10000:raise ValueError('逐字字幕过多，请减少对白或关闭逐字显示')
                         visible=text[:min(len(text),max(0,math.floor((a-origin)*rate+1e-8)+1))] if typing else text
                         if mode=='game':
-                            ink=color(cue.get('nameTextColor','#ffffff'));ink_bgr=''.join(f'{v:02X}' for v in reversed(ink))
-                            content='{\\an7\\pos(%d,%d)\\b1\\c&H%s&}'%(round(self.width*.105),round(self.height*.635),ink_bgr)+speaker+'\n'+f'Dialogue: 0,{ass_time(a)},{ass_time(b)},Game,,0,0,0,,'+'{\\an7\\pos(%d,%d)}'%(round(self.width*.12),round(self.height*.725))+ass_text(visible)
-                        else:content=speaker+r'\N'+ass_text(visible)
+                            default_ink=default_dialogue_colors(cue.get('speaker',''))[2]
+                            ink=color(cue.get('nameTextColor',default_ink));ink_bgr=''.join(f'{v:02X}' for v in reversed(ink))
+                            content='{\\an7\\pos(%d,%d)\\b1\\c&H%s&}'%(round(self.width*.105),round(self.height*.635),ink_bgr)+font_tag+speaker+'\n'+f'Dialogue: 0,{ass_time(a)},{ass_time(b)},Game,,0,0,0,,'+'{\\an7\\pos(%d,%d)}'%(round(self.width*.12),round(self.height*.725))+font_tag+styled_ass(runs,visible,base_size,'#333333' if mode=='game' else '#FFFFFF')
+                        else:content=font_tag+speaker+r'\N'+styled_ass(runs,visible,base_size,'#333333' if mode=='game' else '#FFFFFF')
                         ass+=f'Dialogue: 0,{ass_time(a)},{ass_time(b)},{style_name},,0,0,0,,{content}\n'
                 ass+=ui_events
                 (self.directory/'captions.ass').write_text(ass,encoding='utf-8-sig')
-                filters.append(f'[{video_label}]ass=captions.ass[v]');args+=['-map','[v]']
+                filters.append(f'[{video_label}]ass=captions.ass{fonts_option}[v]');args+=['-map','[v]']
             else: args+=['-map','0:v:0']
             if audio_labels:
                 trim=(f'atrim=start={self.start_frame/self.fps:.9f}:end={self.end_frame/self.fps:.9f},asetpts=N/SR/TB' if config.get('diagnosticRange') is not None else f'atrim=duration={self.frames/self.fps:.9f}')
@@ -403,6 +467,7 @@ class VideoExport:
             self.temp.unlink();self.temp=None
         else:
             os.replace(self.temp,self.output);self.temp=None
+        if self.font_directory:self.font_directory.cleanup();self.font_directory=None
         if self.audio_directory:self.audio_directory.cleanup();self.audio_directory=None
         self.clean_gpu_files()
     def finish_ui(self):
@@ -432,6 +497,7 @@ class VideoExport:
         if self.temp:
             try:self.temp.unlink(missing_ok=True)
             except OSError:pass
+        if self.font_directory:self.font_directory.cleanup();self.font_directory=None
         if self.audio_directory:self.audio_directory.cleanup();self.audio_directory=None
         self.clean_gpu_files()
     def clean_gpu_files(self):

@@ -16,8 +16,19 @@ const path = require('node:path');
 const readline = require('node:readline');
 const fs = require('node:fs');
 const os = require('node:os');
-const store = require('./project-store');
+const store = require('./project-files').create({dataRoot:pathForLibrary(),resolveFilm:ids=>withFilmRead(()=>filmAudio.resolveEntries(ids))});
 const gameDirectory = require('./game-directory').create(pathForLibrary());
+
+async function readProject(file) {
+  const result=await store.read(file);
+  if(path.extname(file).toLowerCase()==='.gssproj') {
+    for(const asset of result.doc.state.assets) {
+      if(asset.scope && ['贴图','视频'].includes(asset.type))
+        asset.visual={...asset.visual,...await library.visualInfo(asset)};
+    }
+  }
+  return result;
+}
 
 function pathForLibrary() { return runtime.data(); }
 
@@ -28,26 +39,66 @@ const gameInventory=require('./game-inventory').create({dataRoot:pathForLibrary(
 const audioBuilder=require('./audio-catalog-builder').create({dataRoot:pathForLibrary(),assertWritable:writeGuard.assertWritable,python:process.env.CREATOR_PYTHON||(fs.existsSync(bundledPython)?bundledPython:'python'),onComplete:async catalog=>{if(closing)throw Error('工作台正在关闭');const next=require('./film-audio-catalog').create(catalog);if(!(await next.list()).length)throw Error('准备的音频清单为空');const dataRoot=await fs.promises.realpath(pathForLibrary()),allowed=path.join(dataRoot,'audio-catalogs')+path.sep;if(!catalog.toLowerCase().startsWith(allowed.toLowerCase()))throw Error('创作器数据目录已变化，无法保存音频清单');const config=path.join(dataRoot,'audio-catalog.json'),temp=config+'.'+require('node:crypto').randomUUID()+'.tmp';await writeGuard.assertWritable(dataRoot);await fs.promises.writeFile(temp,JSON.stringify({catalog}),{encoding:'utf8',flag:'wx'});try{if(closing)throw Error('工作台正在关闭');await fs.promises.rename(temp,config);}catch(error){await fs.promises.unlink(temp).catch(()=>{});throw error;}await filmAudioPreview.close();filmAudio=next;filmAudioPreview=require('./film-audio-preview').create({catalog:filmAudio});}});
 const costumeThumbnails=require('./costume-thumbnail').create({python:process.env.CREATOR_PYTHON||(fs.existsSync(bundledPython)?bundledPython:'python'),script:path.join(root,'costume_thumbnail.py')});
 const motionThumbnails=require('./motion-thumbnail').create({python:process.env.CREATOR_PYTHON||(fs.existsSync(bundledPython)?bundledPython:'python'),script:path.join(root,'motion_thumbnail.py'),root:pathForLibrary(),assertWritable:writeGuard.assertWritable});
-// The prototype saves projects to explicit files; each process gets its own browser cache.
-const profileDir = fs.mkdtempSync(path.join(os.tmpdir(), 'creator-electron-'));
-app.setPath('userData', profileDir);
-app.setPath('sessionData', profileDir);
+// Instances sharing a library must use the workbench that holds its cache lease.
+const libraryKey = require('node:crypto').createHash('sha256').update(path.resolve(pathForLibrary()).toLowerCase()).digest('hex');
+const instanceDir = path.join(app.getPath('appData'), 'GakumasStoryStudio', 'instances', libraryKey);
+fs.mkdirSync(instanceDir, {recursive:true});
+app.setPath('userData', instanceDir);
+const primary = app.requestSingleInstanceLock({args:process.argv.slice(1)});
+if (primary) app.setPath('sessionData', fs.mkdtempSync(path.join(os.tmpdir(), 'creator-electron-')));
+else app.quit();
 let setupMode=false,setupReason='';
 let win, host, sessionUrl, closing = false, previewBundles=null, previewPlayer=null, pendingCostumeSave=null,previewCatalog=null;
 let currentProject = null, rendererReady = false, closePending = false;
-const startupProject=require('./startup-project').create({args:process.argv,read:file=>store.read(file),onAccept:project=>{currentProject=project;}});
+const hiddenStartup = process.env.CREATOR_CONTROL_HIDDEN === '1';
+let splash = null;
+const projectLaunch = require('./startup-project');
+const projectRequest = args => projectLaunch.create({args,read:readProject,onAccept:project=>{currentProject=project;}});
+let startupProject = projectRequest(process.argv);
+const requestedProjects = [];
+let listeningForProjects = false;
+function deliverProject() {
+  if (!listeningForProjects || !requestedProjects.length || closing || !win || win.isDestroyed()) return;
+  listeningForProjects = false;
+  startupProject = projectRequest(requestedProjects.shift());
+  win.webContents.send('project:external-open');
+}
+app.on('second-instance', (_event, argv, _directory, data) => {
+  if (closing) return;
+  const target = splash || win;
+  if (!hiddenStartup && target && !target.isDestroyed()) {
+    if (target.isMinimized()) target.restore();
+    target.focus();
+  }
+  const args = data?.args || argv.slice(1);
+  try {
+    if (projectLaunch.projectFile(args)) {
+      requestedProjects.push(args);
+      deliverProject();
+    }
+  } catch (error) { dialog.showErrorBox('打开工程失败', error.message); }
+});
+function relaunchAfterSetup() {
+  if (requestedProjects.length) app.relaunch({args:requestedProjects.at(-1)});
+  else app.relaunch();
+}
+ipcMain.on('project:listen', event => {
+  if (!trustedEditor(event) || setupMode) return;
+  listeningForProjects = true;
+  deliverProject();
+});
 ipcMain.handle('project:startup',event=>{checkSender(event);return startupProject.take();});
 ipcMain.handle('project:startup-done',(event,applied)=>{checkSender(event);return startupProject.accept(applied);});
 const gameDialogs=require('./game-directory-dialogs').create({store:gameDirectory,dialog,window:()=>win});
 const controlToken=process.env.CREATOR_CONTROL_TOKEN||'';
 let controlServer=null, controlSeq=0;const controlPending=new Map();
 function controlEnabled(){return Boolean(controlServer);}
-function controlFile(file,extension){if(typeof file!=='string'||!path.isAbsolute(file)||path.extname(file).toLowerCase()!==extension)throw Error('文件路径无效');return path.resolve(file);}
+function controlFile(file,extension){if(typeof file!=='string'||!path.isAbsolute(file)||![].concat(extension).includes(path.extname(file).toLowerCase()))throw Error('文件路径无效');return path.resolve(file);}
 ipcMain.on('control:result',(event,seq,result)=>{try{checkSender(event);}catch{return;}const pending=controlPending.get(seq);if(!pending)return;controlPending.delete(seq);clearTimeout(pending.timer);result?.ok?pending.resolve(result.result):pending.reject(Error(result?.error||'控制命令失败'));});
 ipcMain.handle('control:film-audio-list',event=>{checkSender(event);if(!controlEnabled())throw Error('控制接口未启用');return filmAudio.list();});
 ipcMain.handle('control:film-audio-import',async(event,ids,projectId)=>{checkSender(event);if(!controlEnabled())throw Error('控制接口未启用');return withFilmRead(async()=>{const entries=await filmAudio.resolveEntries(ids);return library.importFiles(entries.map(x=>x.file),'project',projectId,entries);});});
-ipcMain.handle('control:save-new',async(event,file,doc)=>{checkSender(event);if(!controlEnabled())throw Error('控制接口未启用');file=controlFile(file,'.json');const hash=await store.writeNew(file,doc,writeGuard.assertWritable);currentProject={file,hash};return {name:path.basename(file)};});
-ipcMain.handle('control:load',async(event,file)=>{checkSender(event);if(!controlEnabled())throw Error('控制接口未启用');file=controlFile(file,'.json');const result=await store.read(file);currentProject={file,hash:result.hash};return {document:result.doc,name:path.basename(file)};});
+ipcMain.handle('control:save-new',async(event,file,doc)=>{checkSender(event);if(!controlEnabled())throw Error('控制接口未启用');file=controlFile(file,['.json','.gssproj']);const hash=await store.writeNew(file,doc,writeGuard.assertWritable);currentProject={file,hash};return {name:path.basename(file)};});
+ipcMain.handle('control:load',async(event,file)=>{checkSender(event);if(!controlEnabled())throw Error('控制接口未启用');file=controlFile(file,['.json','.gssproj']);const result=await readProject(file);currentProject={file,hash:result.hash};return {document:result.doc,name:path.basename(file)};});
 ipcMain.handle('control:output',async(event,file)=>{checkSender(event);if(!controlEnabled())throw Error('控制接口未启用');file=controlFile(file,'.mp4');const parent=await fs.promises.realpath(path.dirname(file));await writeGuard.assertWritable(parent);const target=path.join(parent,path.basename(file));try{await fs.promises.lstat(target);throw Error('目标已存在');}catch(e){if(e.code!=='ENOENT')throw e;}return target;});
 ipcMain.on('control:close',event=>{try{checkSender(event);}catch{return;}if(!controlEnabled()||closing)return;closing=true;controlServer.close();shutdownHost().finally(()=>{if(win&&!win.isDestroyed())win.destroy();app.quit();});});
 function dispatchControl(command,args){if(!rendererReady||!win||win.isDestroyed())return Promise.reject(Error('工作台尚未就绪'));return new Promise((resolve,reject)=>{const seq=++controlSeq;const timer=setTimeout(()=>{controlPending.delete(seq);reject(Error('命令超时，执行结果未知'));},(command==='video.export'||command==='video.benchmark'&&args?.fullProject===true)?1800000:300000);controlPending.set(seq,{resolve,reject,timer});win.webContents.send('control:command',seq,command,args);});}
@@ -93,6 +144,20 @@ const colorPicker=require('./color-picker').create({BrowserWindow,ipcMain,screen
 ipcMain.handle('colors:pick',(event,color)=>{checkSender(event);return colorPicker.pick(color);});
 ipcMain.handle('settings:files',event=>{checkSender(event);return settingsFiles.files();});
 ipcMain.handle('settings:open-file',(event,kind,reveal)=>{checkSender(event);return settingsFiles.open(kind,reveal);});
+ipcMain.handle('project:register-association', async event => {
+  checkSender(event);
+  if (setupMode || !app.isPackaged || path.basename(process.execPath).toLowerCase() !== 'gss.exe')
+    throw Error('请从便携版 GSS.exe 注册工程文件');
+  const python = path.join(runtime.root,'runtime','python','python.exe');
+  const script = path.join(__dirname,'register-project.py');
+  const run = require('node:util').promisify(require('node:child_process').execFile);
+  try { await run(python, ['-I','-X','utf8',script,process.execPath], {windowsHide:true,timeout:15000}); }
+  catch (error) { throw Error('注册 .gssproj 打开程序失败：' + (error.stderr?.trim() || error.message)); }
+});
+ipcMain.handle('project:default-apps', event => {
+  checkSender(event);
+  return shell.openExternal('ms-settings:defaultapps?registeredAppUser=Gakumas%20Story%20Studio');
+});
 ipcMain.handle('translation:read', event => {checkSender(event);return translation.read();});
 ipcMain.handle('translation:save', (event,settings) => {checkSender(event);return translation.save(settings);});
 ipcMain.handle('translation:run', (event,lines) => {checkSender(event);return translation.translate(lines);});
@@ -130,6 +195,15 @@ ipcMain.handle('assets:settings-review',(event,options)=>{checkSender(event);ret
 ipcMain.handle('assets:film-preview', (event,id) => { checkSender(event);if(closing)throw Error('工作台正在关闭');return filmAudioPreview.url(id); });
 ipcMain.handle('assets:film-import', async (event,ids,projectId) => { checkSender(event);return withFilmRead(async()=>{const entries=await filmAudio.resolveEntries(ids);return importAssets(event,entries.map(x=>x.file),projectId,entries);}); });
 ipcMain.handle('assets:drop', (event,files,projectId)=>importAssets(event,files,projectId));
+ipcMain.handle('assets:choose-scene-image',async (event,projectId)=>{
+  checkSender(event);
+  const extensions=['png','jpg','jpeg','webp','gif'];
+  const choice=await dialog.showOpenDialog(win,{title:'导入 2D 场景图片',properties:['openFile'],filters:[{name:'图片',extensions}]});
+  if(choice.canceled)return null;
+  const [file]=choice.filePaths;
+  if(!file||!extensions.includes(path.extname(file).slice(1).toLowerCase()))throw Error('请选择支持的图片文件');
+  return library.importFiles([file],'project',projectId);
+});
 ipcMain.handle('assets:choose', async (event,projectId)=>{checkSender(event);const choice=await dialog.showOpenDialog(win,{title:'导入图片、视频或音乐',properties:['openFile','multiSelections'],filters:[{name:'图片、视频和音乐',extensions:['png','jpg','jpeg','webp','gif','mp4','mov','webm','mkv','wav','mp3','ogg','m4a']}]});if(choice.canceled)return null;return importAssets(event,choice.filePaths,projectId);});
 ipcMain.handle('window:metrics', event => { checkSender(event); return {contentSize:win.getContentSize(), bounds:win.getBounds(), contentBounds:win.getContentBounds(), views:win.contentView.children.map(view=>view.getBounds())}; });
 ipcMain.on('app:edit', (event, command) => { try { checkSender(event); if(['undo','redo','copy','paste'].includes(command))win.webContents[command](); } catch (_) {} });
@@ -144,9 +218,9 @@ ipcMain.handle('video:choose', async event => {
 });
 ipcMain.handle('project:open', async event => {
   checkSender(event);
-  const choice=await dialog.showOpenDialog(win,{title:'打开工程',properties:['openFile'],filters:[{name:'演出工程',extensions:['json']}]});
+  const choice=await dialog.showOpenDialog(win,{title:'打开工程',properties:['openFile'],filters:[{name:'演出工程',extensions:['gssproj','json']}]});
   if(choice.canceled) return null;
-  const file=choice.filePaths[0], result=await store.read(file);
+  const file=choice.filePaths[0], result=await readProject(file);
   currentProject={file,hash:result.hash};
   return {document:result.doc,name:path.basename(file)};
 });
@@ -154,7 +228,7 @@ ipcMain.handle('project:save', async (event, document, saveAs) => {
   checkSender(event); store.validate(document);
   let file=currentProject?.file, expected=currentProject?.hash ?? null;
   if(saveAs || !file) {
-    const choice=await dialog.showSaveDialog(win,{title:'保存工程',defaultPath:'演出工程.json',filters:[{name:'演出工程',extensions:['json']}],properties:['showOverwriteConfirmation']});
+    const choice=await dialog.showSaveDialog(win,{title:'保存工程',defaultPath:'演出工程.gssproj',filters:[{name:'便携工程包',extensions:['gssproj']},{name:'工程 JSON',extensions:['json']}],properties:['showOverwriteConfirmation']});
     if(choice.canceled || !choice.filePath) return null;
     file=choice.filePath;
     expected=currentProject && path.resolve(file).toLowerCase()===path.resolve(currentProject.file).toLowerCase()?currentProject.hash:null;
@@ -218,7 +292,7 @@ function launchHost(window, bundles, player, legacyListen, visual) {
     host.once('error', fail);
     host.once('exit', code => {
       if (!settled) fail(new Error(`Player 宿主退出 (${code})\n${errors}`));
-      else if (connected && !closing && win && !win.isDestroyed()) dialog.showErrorBox('Unity 预览已退出', errors || `宿主退出 (${code})`);
+      else if (connected && rendererReady && !closing && win && !win.isDestroyed()) dialog.showErrorBox('Unity 预览已退出', errors || `宿主退出 (${code})`);
     });
     readline.createInterface({input:host.stdout}).on('line', line => {
       if (!line.startsWith('Editor: ')) return;
@@ -233,37 +307,75 @@ function launchHost(window, bundles, player, legacyListen, visual) {
 }
 
 ipcMain.handle('assets:setup-status',event=>{checkSender(event);if(!setupMode)throw Error('不是资源准备窗口');return setupReason;});
-ipcMain.handle('assets:setup-restart',async event=>{checkSender(event);if(!setupMode)throw Error('不是资源准备窗口');const info=await assetCache.info();if(wizard.busy()||assetCache.isBusy()||!info.visualNext)throw Error('请等待资源准备完成');closing=true;await shutdownHost();app.relaunch();app.quit();});
+ipcMain.handle('assets:setup-restart',async event=>{checkSender(event);if(!setupMode)throw Error('不是资源准备窗口');const info=await assetCache.info();if(wizard.busy()||assetCache.isBusy()||!info.visualNext)throw Error('请等待资源准备完成');closing=true;await shutdownHost();relaunchAfterSetup();app.quit();});
 
 ipcMain.handle('setup:info',event=>{checkSender(event);return wizard.info();});
 ipcMain.handle('setup:download',(event,ids,accepted)=>{checkSender(event);return wizard.start(ids,accepted);});
 ipcMain.handle('setup:cancel',event=>{checkSender(event);wizard.cancel();});
 ipcMain.handle('setup:finish',(event,engine)=>{checkSender(event);return wizard.finish(engine);});
-ipcMain.handle('setup:data',async event=>{checkSender(event);if(!setupMode)throw Error('请在初始化向导选择');const target=await wizard.chooseData();if(!target)return;const base=runtime.base;await writeGuard.assertWritable(base);await fs.promises.mkdir(base,{recursive:true});await fs.promises.writeFile(path.join(base,'location.json'),JSON.stringify({directory:target}));process.env.CREATOR_LIBRARY_DIR=target;closing=true;await shutdownHost();app.relaunch();app.quit();});
+ipcMain.handle('setup:data',async event=>{checkSender(event);if(!setupMode)throw Error('请在初始化向导选择');const target=await wizard.chooseData();if(!target)return;const base=runtime.base;await writeGuard.assertWritable(base);await fs.promises.mkdir(base,{recursive:true});await fs.promises.writeFile(path.join(base,'location.json'),JSON.stringify({directory:target}));process.env.CREATOR_LIBRARY_DIR=target;closing=true;await shutdownHost();relaunchAfterSetup();app.quit();});
+
+async function openStartupWindow() {
+  splash = new BrowserWindow({
+    width: 400, height: 174, center: true, frame: false, resizable: false,
+    maximizable: false, fullscreenable: false, show: false, backgroundColor: '#24272b',
+    title: 'Gakumas Story Studio', webPreferences: {sandbox: true, contextIsolation: true, nodeIntegration: false}
+  });
+  splash.setMenu(null);
+  splash.once('ready-to-show', () => { if (!closing && splash) splash.show(); });
+  splash.on('close', event => {
+    event.preventDefault();
+    if (closing) return;
+    closing = true;
+    splash.hide();
+    killHostTree();
+  });
+  await splash.loadFile(path.join(runtime.ui, 'startup.html'));
+}
+
+function finishStartupWindow() {
+  if (closing) return;
+  if (win.getOpacity() === 0) {
+    win.setFocusable(true);
+    win.setIgnoreMouseEvents(false);
+    win.setSkipTaskbar(false);
+    win.setOpacity(1);
+  }
+  if (!hiddenStartup) win.show();
+  if (splash) {
+    splash.destroy();
+    splash = null;
+  }
+}
 
 async function openAssetSetup(reason){
+  if (closing) return;
+  if(process.env.CREATOR_TEST_INSTANCE && process.env.CREATOR_CONTROL_HIDDEN==='1')throw Error(reason);
   setupMode=true;setupReason=reason;rendererReady=false;
-  if(!win){win=new BrowserWindow({...windowLayout.options(screen,'setup'),title:'演出工作台 · 资产准备',webPreferences:{nodeIntegration:false,contextIsolation:true,sandbox:true,preload:path.join(__dirname,'preload.js')}});windowLayout.watch(win,screen);}
+  if(!win){win=new BrowserWindow({...windowLayout.options(screen,'setup'),show:false,title:'演出工作台 · 资产准备',webPreferences:{nodeIntegration:false,contextIsolation:true,sandbox:true,preload:path.join(__dirname,'preload.js')}});windowLayout.watch(win,screen);}
   win.setMenu(null);win.webContents.setWindowOpenHandler(()=>({action:'deny'}));
   const file=path.join(runtime.ui,'asset-setup.html');sessionUrl=require('node:url').pathToFileURL(file).toString();
   win.webContents.on('will-navigate',(event,url)=>{if(url!==sessionUrl)event.preventDefault();});
   await win.loadURL(sessionUrl);
+  finishStartupWindow();
 }
 
 async function start() {
   if (process.platform !== 'win32') throw Error('此窗口嵌入实验仅支持 Windows');
   await assetCache.initialise();
+  if (closing) return;
   if(!(await wizard.read()).completed){await openAssetSetup('欢迎使用 GSS，请完成初始化向导。');return;}
   let visual;
   try{visual=await assetCache.pinVisual();}
   catch(error){await openAssetSetup(error.message);return;}
   if(!visual){const info=await assetCache.info();await openAssetSetup(info.warning||'尚无可用的解包资源，请选择游戏目录并准备资源。');return;}
+  if (closing) return;
   const playerArg = process.argv.indexOf('--player');
   const player = playerArg >= 0 && process.argv[playerArg+1] ? path.resolve(process.argv[playerArg+1]) : null;
   const bundles=path.join(visual.view,'characters');previewCatalog=visual.catalog;
   previewBundles=bundles;previewPlayer=player||runtime.player;
   win = new BrowserWindow({...windowLayout.options(screen,'editor'),autoHideMenuBar:false,
-    title:'演出工作台 · Electron 原型', backgroundColor:'#202226', show:process.env.CREATOR_CONTROL_HIDDEN!=='1',
+    title:'演出工作台 · Electron 原型', backgroundColor:'#202226', show:false,
     webPreferences:{nodeIntegration:false,contextIsolation:true,sandbox:true,backgroundThrottling:false,preload:path.join(__dirname,'preload.js')}});
   windowLayout.watch(win,screen);
   const command = name => {if(win && !win.isDestroyed() && rendererReady)win.webContents.send('app:menu',name);};
@@ -279,7 +391,6 @@ async function start() {
   if(process.env.CREATOR_TEST_INSTANCE) win.webContents.on('page-title-updated', event => {event.preventDefault();win.setTitle(process.env.CREATOR_TEST_TITLE || '演出工作台 · 工程测试');});
   win.webContents.setWindowOpenHandler(() => ({action:'deny'}));
   win.webContents.on('will-navigate', (event, url) => { if (sessionUrl && url !== sessionUrl) event.preventDefault(); });
-  win.webContents.once('did-finish-load', () => { rendererReady=true; });
   win.on('close', event => {
     if (closing) return;
     event.preventDefault();
@@ -287,14 +398,30 @@ async function start() {
     if(!closePending) { closePending=true; win.webContents.send('project:request-close'); }
   });
   let url;
+  // Unity sizes its D3D11 swap chain on startup only if its parent HWND is shown.
+  // Keep the splash interactive while the preview initializes in a transparent window.
+  if (!hiddenStartup) {
+    win.setOpacity(0);
+    win.setFocusable(false);
+    win.setSkipTaskbar(true);
+    win.setIgnoreMouseEvents(true);
+    win.showInactive();
+  }
   try{url=await launchHost(win,bundles,player,process.argv.includes('--legacy-listen'),visual);}
   catch(error){
+    if (closing) return;
     const failedHost=host;
     if(failedHost&&failedHost.exitCode===null){await new Promise(resolve=>{let done=false;const finish=()=>{if(done)return;done=true;clearTimeout(timer);resolve();};failedHost.once('exit',finish);const timer=setTimeout(finish,10000);killHostTree();});if(failedHost.exitCode===null)throw Error('预览进程尚未退出：'+error.message);}
+    if (closing) return;
     assetCache.rejectVisual(error.message);previewCatalog=null;previewBundles=null;previewPlayer=null;
     await openAssetSetup('解包资源预览启动失败：'+error.message);return;
   }
-  if (!closing && !win.isDestroyed()) await win.loadURL(url);
+  if (closing || win.isDestroyed()) return;
+  await win.loadURL(url);
+  if (closing || win.isDestroyed()) return;
+  if (host.exitCode !== null || host.signalCode) throw Error('Unity 预览在工作台加载期间退出');
+  rendererReady = true;
+  finishStartupWindow();
   if(!process.env.CREATOR_TEST_INSTANCE&&!closing&&!win.isDestroyed()){
     await gameDialogs.promptOnStartup();
     try{await Promise.all([translation.ensureFile(),pronunciation.ensureFile()]);await require('./translation-startup').offer({translation,dialog,window:()=>win,openSettings:()=>command('editor-settings'),active:()=>!closing&&!win.isDestroyed()});}catch(error){dialog.showErrorBox('翻译设置',error.message);}
@@ -302,10 +429,24 @@ async function start() {
   if(controlToken){const raw=process.env.CREATOR_CONTROL_PORT||'0';if(!/^\d{1,5}$/.test(raw)||Number(raw)>65535)throw Error('控制端口无效');controlServer=require('./control-server').create({token:controlToken,dispatch:dispatchControl});const address=await controlServer.listen(Number(raw));process.stdout.write('CREATOR_CONTROL_READY '+JSON.stringify({host:'127.0.0.1',port:address.port})+'\n');}
 
 }
-app.whenReady().then(async()=>{await require('./bundled-resources').install(runtime.common,runtime.data(),writeGuard.assertWritable);await start();}).catch(async error => {
-  if(process.env.CREATOR_TEST_INSTANCE&&process.env.CREATOR_CONTROL_HIDDEN==='1')console.error('CREATOR_TEST_START_ERROR '+error.stack);
-  else dialog.showErrorBox('创作器启动失败', error.message);
-  closing=true; await shutdownHost(); app.quit();
+if (primary) app.whenReady().then(async () => {
+  try {
+    if (!hiddenStartup) await openStartupWindow();
+    if (!closing) await require('./bundled-resources').install(runtime.common, runtime.data(), writeGuard.assertWritable);
+    if (!closing) await start();
+    // Only the splash defers shutdown until in-flight startup operations have settled.
+    if (!closing || !splash) return;
+  } catch (error) {
+    if (closing && !splash) return;
+    if (!closing) {
+      if (process.env.CREATOR_TEST_INSTANCE && hiddenStartup) console.error('CREATOR_TEST_START_ERROR ' + error.stack);
+      else dialog.showErrorBox('创作器启动失败', error.message);
+    }
+    closing = true;
+  }
+  if (splash) splash.destroy();
+  await shutdownHost();
+  app.quit();
 });
 app.on('window-all-closed', () => { if (!closing) { closing=true; shutdownHost().finally(() => app.quit()); } });
 

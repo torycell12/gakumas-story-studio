@@ -50,7 +50,10 @@
     const ordered=[...actors.map(o=>people.get('actor:'+o.id)).filter(Boolean),...people.values()].filter((p,i,a)=>a.findIndex(q=>q.key===p.key)===i);
     const leaf=(person,type)=>{
       const tracks=[...person.byType.get(type)].sort((a,b)=>Number(b.layerRole==='base')-Number(a.layerRole==='base'));
+      // Some speakers only have audio. Use their first real lane when there is no authored base.
+      const compact=mode==='type'&&type!=='dialogue'&&(person.actorId||person.key.startsWith('speaker:'));
       return {key:mode+':'+personKey(person.key)+':'+type,title:mode==='person'?labels[type]:person.title,tracks,
+        ...(compact?{primaryTrack:tracks[0]}:{}),
         ...(person.actorId&&['animation','expression'].includes(type)?{layerAction:type+':'+person.actorId}:{})};
     };
     const grouped=mode==='person'?ordered.map(person=>{
@@ -78,6 +81,13 @@
       if(known&&group.tracks.some(t=>!known.has(t.id)))collapsed.set(group.key,false);
       // Visit hidden children too, so auto-reveal and each mode's fold state remain stable.
       const hidden=collapsed.get(group.key),start=rows.length;
+      if(group.primaryTrack){
+        for(const track of group.tracks){
+          if(track===group.primaryTrack)rows.push({group:false,track,depth,personGroup:group,collapsed:hidden});
+          else if(!hidden)rows.push({group:false,track,depth:depth+1});
+        }
+        return;
+      }
       rows.push({...group,group:true,depth,collapsed:hidden});
       if(group.children)for(const child of group.children)visit(child,depth+1);
       else for(const track of group.tracks)rows.push({group:false,track,depth:depth+1});

@@ -98,7 +98,7 @@ html,body{font-size:12px;background:#222428}
 .gizmo-tools{display:flex;align-items:center;gap:3px}.gizmo-tools[hidden]{display:none}.gizmo-tools button{padding:3px 6px;background:#30343a;color:#aeb8bf;border-radius:2px;white-space:nowrap}.gizmo-tools button[aria-pressed="true"]{background:#54738c;color:#fff}
 
 /* The logical time range may be narrower than the viewport at very low zoom. */
-.timeline-inner{min-width:0}.ruler-frame-tick{position:absolute;bottom:0;height:11px;border-left:1px solid #737c82;padding-left:3px;color:#a7b0b6;font-size:9px;font-variant-numeric:tabular-nums;white-space:nowrap;pointer-events:none}
+.timeline-inner{min-width:0}.ruler-frame-tick{position:absolute;bottom:0;height:11px;border-left:1px solid #737c82;padding-left:3px;color:#a7b0b6;font-size:9px;font-variant-numeric:tabular-nums;white-space:nowrap}
 
 .timeline-marquee{position:fixed;z-index:120;border:1px solid #b7d9f7;background:#79b9ee38;pointer-events:none}.timeline-marquee[hidden]{display:none}#select-all-dialogue{white-space:nowrap;color:#cbdce8}
 
@@ -175,6 +175,18 @@ html,body{font-size:12px;background:#222428}
 .media-anchors{display:grid;grid-template-columns:repeat(3,32px);gap:4px;margin:12px auto;width:max-content}.media-anchors button{padding:5px;background:#303947;color:#bac6d7;border:1px solid #536077;border-radius:4px}.media-anchors button.active{background:#456f8b;color:white}.media-property{display:grid;grid-template-columns:minmax(80px,1fr) 90px 24px;gap:4px;align-items:center;margin:7px 0}.media-property input{width:100%;min-width:0}.media-property label{font-size:12px}.media-group summary{margin:12px 0 6px;font-weight:600;cursor:pointer}.media-group summary button{float:right;font-size:11px}.media-group{border-bottom:1px solid #434b5822;padding-bottom:6px}
 
 .timeline-group .group-name,.timeline-child .track-name{padding-left:calc(10px + var(--timeline-depth,1)*14px)}
+.timeline-child .person-track-name{container:person-track / inline-size;padding:0 6px 0 8px}
+.person-track-bar,.person-track-actions{display:flex;align-items:center;gap:1px}
+.person-track-bar{width:100%;gap:3px}
+.person-track-bar>[data-track-name]{flex:1;min-width:0;font-weight:600;color:#d7e1e8}
+.person-track-bar>svg,.person-track-bar>.group-toggle{width:15px;flex:none}
+.person-track-actions .track-control{width:17px}
+@container person-track (max-width:155px){
+  .person-track-bar{flex-wrap:wrap;gap:0 3px;line-height:15px}
+  .person-track-bar>.group-toggle{height:15px}
+  .person-track-actions{flex-basis:100%;justify-content:flex-end}
+  .person-track-actions .track-control{width:16px;height:16px;padding:1px}
+}
 .timeline-parent .group-name{background:#3b444c}.timeline-parent .timeline-group-lane{background:#343d44}
 #timeline-grouping{white-space:nowrap;border:1px solid #52616d;border-radius:3px;padding:3px 7px;color:#d0e2ee}
 
@@ -201,3 +213,9 @@ html,body{font-size:12px;background:#222428}
 .config-file-path{display:block;overflow-wrap:anywhere;margin:8px 0;color:#8dcaf0;text-decoration:underline}
 .config-file-actions{display:flex;flex-wrap:wrap;gap:8px 18px}
 .config-file-actions a{color:#8dcaf0;text-decoration:underline}
+
+
+/* Workbench labels are click and drag surfaces. Keep editable and copyable text selectable. */
+.editor-shell{user-select:none}
+.editor-shell :where(input,textarea,[contenteditable]:not([contenteditable="false"]),pre,code,.error){user-select:text}
+.ruler-scale{touch-action:none}

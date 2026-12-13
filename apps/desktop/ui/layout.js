@@ -12,7 +12,18 @@
   const changed=()=>{window.dispatchEvent(new Event('creator-layout-change'));window.dispatchEvent(new Event('resize'));};
   let root,drag=null,indicator=null,suppressClick=false;
   function group(ids,selected){const el=document.createElement('section');el.className='dock-group';el._ids=ids.slice();el._selected=selected||ids[0];const bar=document.createElement('div');bar.className='dock-tabs';bar.setAttribute('role','tablist');const body=document.createElement('div');body.className='dock-body';el.append(bar,body);refresh(el);return el;}
-  function refresh(g){const bar=g.firstElementChild,body=g.lastElementChild;for(const id of g._ids){const tab=tabs[id],pane=panes[id];tab.className='bottom-tab dock-tab';tab.dataset.dockTab=id;tab.title='拖动标签可拆分或合并面板';tab.setAttribute('role','tab');tab.classList.toggle('active',id===g._selected);tab.setAttribute('aria-selected',String(id===g._selected));pane.classList.toggle('hidden',id!==g._selected);bar.append(tab);body.append(pane);}}
+  function refresh(g){
+    const bar=g.firstElementChild,body=g.lastElementChild;
+    for(const [index,id] of g._ids.entries()){
+      const tab=tabs[id],pane=panes[id],active=id===g._selected;
+      tab.className='bottom-tab dock-tab';tab.dataset.dockTab=id;tab.title='拖动标签可拆分或合并面板';
+      tab.setAttribute('role','tab');tab.classList.toggle('active',active);tab.setAttribute('aria-selected',String(active));
+      pane.classList.toggle('hidden',!active);
+      if(bar.children[index]!==tab)bar.insertBefore(tab,bar.children[index]||null);
+      // Reattaching a mounted panel resets its scroll position and keyboard focus.
+      if(pane.parentElement!==body)body.append(pane);
+    }
+  }
   function split(orientation,a,b,ratio=.5){const el=document.createElement('div');el.className='dock-split '+orientation;const divider=document.createElement('div');divider.className='dock-divider';divider.title='拖动调整面板大小';divider.setAttribute('role','separator');divider.tabIndex=0;divider.addEventListener('keydown',e=>{if(!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key))return;e.preventDefault();setRatio(el,Math.max(.08,Math.min(.92,el._ratio+(['ArrowLeft','ArrowUp'].includes(e.key)?-.03:.03))));changed();});el.append(a,divider,b);setRatio(el,ratio);divider.addEventListener('pointerdown',e=>{if(e.button!==0)return;e.preventDefault();divider.setPointerCapture(e.pointerId);const r=el.getBoundingClientRect();const move=ev=>{if(ev.pointerId!==e.pointerId)return;const v=orientation==='horizontal'?(ev.clientX-r.left)/r.width:(ev.clientY-r.top)/r.height;setRatio(el,Math.max(.08,Math.min(.92,v)));changed();};const end=ev=>{if(ev.pointerId!==e.pointerId)return;divider.removeEventListener('pointermove',move);divider.removeEventListener('pointerup',end);divider.removeEventListener('pointercancel',end);};divider.addEventListener('pointermove',move);divider.addEventListener('pointerup',end);divider.addEventListener('pointercancel',end);});return el;}
   const paneMinimum={hierarchy:[180,160],preview:[280,180],timeline:[320,220],assets:[320,220],inspector:[240,180]};
   function minimum(el){

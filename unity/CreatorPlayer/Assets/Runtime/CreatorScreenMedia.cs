@@ -60,6 +60,11 @@ public sealed class CreatorScreenMedia:IDisposable {
  }
  static bool Finite(double v)=>!double.IsNaN(v)&&!double.IsInfinity(v);
  static void Values(float[] a,int length,float min,float max){if(a==null||a.Length!=length||a.Any(x=>!Finite(x)||x<min||x>max))throw new Exception("Invalid media layout");}
+ public string BackgroundPath(string file,Guid assetId){
+  var path=FilePath(new CreatorMediaDraw{file=file,kind="image"});
+  if(!string.Equals(new DirectoryInfo(Path.GetDirectoryName(path)).Name,assetId.ToString("D")+".media",StringComparison.OrdinalIgnoreCase))throw new Exception("Image scene source mismatch");
+  return path;
+ }
  string FilePath(CreatorMediaDraw d){if(root==null)throw new Exception("Media library unavailable");var file=Path.GetFullPath(d.file??"");if(!file.StartsWith(root,StringComparison.OrdinalIgnoreCase)||!File.Exists(file)||!new DirectoryInfo(Path.GetDirectoryName(file)).Name.EndsWith(".media",StringComparison.OrdinalIgnoreCase)||Path.GetFileName(file)!=(d.kind=="image"?"image.png":"video.mp4"))throw new Exception("Invalid media file");return file;}
  void Begin(CreatorMediaDraw[] value){
   Error=null;value=value??Array.Empty<CreatorMediaDraw>();if(value.Length>32)throw new Exception("Too many screen media layers");var ids=new HashSet<string>();

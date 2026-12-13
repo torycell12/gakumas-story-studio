@@ -91,6 +91,42 @@ globalThis.CreatorScreenMediaEditor={create(env){
  function updateLayout(t,c,patch){const o=layer(t),target=c?(c.mediaLayout||={}):(o.mediaLayout||={}),current=M.layout(o,c,state().current-(c?.start||0));for(const [k,v] of Object.entries(patch)){if(c&&c.mediaKeys?.[k]?.length){const time=env.quantize(Math.max(0,Math.min(c.len,state().current-c.start))),keys=c.mediaKeys[k].filter(v=>Math.abs(v.time-time)>env.frame()/2);keys.push({time,value:v});keys.sort((a,b)=>a.time-b.time);c.mediaKeys[k]=keys;}else target[k]=v;}M.validateLayout({...current,...patch});if(!c)for(const track of state().tracks.filter(t=>t.type==='media'&&t.target===o.id))for(const item of track.clips)M.layout(o,item,0);}
  const labels={x:'水平偏移',y:'垂直偏移',width:'宽度',height:'高度',scale:'整体缩放',scaleX:'横向缩放',scaleY:'纵向缩放',rotation:'旋转（°）',opacity:'不透明度',pivotX:'图像轴心 X',pivotY:'图像轴心 Y',cropLeft:'左侧裁剪',cropRight:'右侧裁剪',cropTop:'上侧裁剪',cropBottom:'下侧裁剪'};
  const groups=[['位置与锚点',['x','y','pivotX','pivotY']],['大小与缩放',['width','height','scale','scaleX','scaleY']],['外观',['rotation','opacity']],['裁剪',['cropLeft','cropRight','cropTop','cropBottom']]];
+ function batchEditable({track,clip}){
+  return !track.locked&&(!clip.mediaLink||!env.related(clip).some(c=>env.getClip(c.id)?.track.locked));
+ }
+ function batchLayout({track,clip}){return M.layout(layer(track),clip,state().current-clip.start);}
+ function batchFields(rows){
+  const layouts=rows.filter(batchEditable).map(batchLayout);
+  const common=k=>layouts.length&&layouts.every(l=>l[k]===layouts[0][k])?layouts[0][k]:null;
+  const number=k=>{
+   const value=common(k),unit=k==='rotation'?1:100;
+   return `<label class="media-property">${labels[k]}${unit===100?'（%）':''}<input class="input" type="number" step="any" data-batch-media="${k}" ${value==null?'placeholder="多种值"':`value="${Number((value*unit).toFixed(3))}"`}></label>`;
+  };
+  const options=(k,name,choices)=>`<label class="media-property">${name}<select data-batch-media="${k}">${common(k)==null?'<option value="">多种值</option>':''}${choices.map(([v,n])=>`<option value="${v}" ${common(k)===v?'selected':''}>${n}</option>`).join('')}</select></label>`;
+  return `<details class="inspector-section" ${state().compositionVersion===1?'':'open'}><summary>图片与视频的片段布局</summary><fieldset class="batch-layout" data-batch-media-fields ${layouts.length?'':'disabled'}><p class="hint">可编辑 ${layouts.length} / ${rows.length} 个。已有关键帧的属性按各片段内最接近播放头的位置记录。</p>
+   ${groups.map(([name,keys])=>`<details><summary>${name}</summary>${keys.map(number).join('')}</details>`).join('')}
+   ${options('fit','画面适配',[['contain','完整显示'],['cover','填满并裁剪'],['stretch','拉伸']])}
+   ${[['lockAspect','锁定宽高比'],['flipX','水平翻转'],['flipY','垂直翻转']].map(([k,n])=>options(k,n,[[true,'是'],[false,'否']])).join('')}</fieldset></details>`;
+ }
+ function bindBatch(rows,change){
+  const box=$('[data-batch-media-fields]');
+  if(!box)return;
+  for(const el of box.querySelectorAll('[data-batch-media]'))el.onchange=()=>change(()=>{
+   const k=el.dataset.batchMedia,updates=[];
+   if(el.tagName==='SELECT'&&!el.value)return false;
+   const value=el.type==='number'?el.valueAsNumber/(k==='rotation'?1:100):k==='fit'?el.value:el.value==='true';
+   for(const row of rows.filter(batchEditable)){
+    const old=batchLayout(row),patch={[k]:value};
+    if(value===old[k])continue;
+    if(old.lockAspect&&['width','height'].includes(k)){
+     const other=k==='width'?'height':'width';patch[other]=old[other]*(value/old[k]);
+    }
+    M.validateLayout({...old,...patch});updates.push({...row,patch});
+   }
+   for(const {track,clip,patch} of updates)updateLayout(track,clip,patch);
+   return updates.length>0;
+  });
+ }
  function keyList(c){if(!c)return '';const keys=Object.entries(c.mediaKeys||{}).flatMap(([property,values])=>values.map(v=>({...v,property}))).sort((a,b)=>a.time-b.time);if(!keys.length)return '';return '<div class="inspector-section"><div class="section-title">画面关键帧</div>'+keys.slice(0,200).map(k=>`<div class="media-key-row"><button class="keyframe-jump" data-media-jump="${k.time}">${k.time.toFixed(3)} 秒 · ${labels[k.property]}</button><button data-media-delete-key="${k.property},${k.time}" title="删除关键帧">×</button></div>`).join('')+(keys.length>200?'<p class="hint">这里只列出前 200 项；时间轴保留完整标记。</p>':'')+'</div>';}
  function fields(t,c){const o=layer(t),l=M.layout(o,c,Math.max(0,state().current-(c?.start||0))),a=c&&asset(c),dims=env.dimensions(),factor=k=>['x','width'].includes(k)&&units==='pixels'?dims[0]:['y','height'].includes(k)&&units==='pixels'?dims[1]:k==='rotation'?1:100;
  const input=k=>`<div class="media-property"><label>${labels[k]}${k!=='rotation'?' ('+(['x','y','width','height'].includes(k)&&units==='pixels'?'px':'%')+')':''}</label><input type="number" class="input" data-media-field="${k}" step="${k==='rotation'?.1:.1}" value="${Number((l[k]*factor(k)).toFixed(3))}">${c&&M.animated.includes(k)?`<button class="camera-key" data-media-key="${k}" title="添加或删除当前帧关键帧">${c.mediaKeys?.[k]?.some(v=>Math.abs(v.time-(state().current-c.start))<env.frame()/2)?'◆':'◇'}</button>`:''}</div>`;
@@ -143,5 +179,5 @@ globalThis.CreatorScreenMediaEditor={create(env){
   }catch(error){const g=gesture;gesture=null;env.restore(g.before);if(g.resume)env.setPlaying(true);env.notify(error.message);}
  }
 
- return {dragging:()=>!!gesture,add,picker,draws,selection,fields,bind,objectInspector,assetInspector,consume,selected,prepare};
+ return {dragging:()=>!!gesture,add,picker,draws,selection,fields,bind,batchFields,bindBatch,objectInspector,assetInspector,consume,selected,prepare};
 }};

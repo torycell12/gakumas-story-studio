@@ -16,7 +16,9 @@
   }
   function unlocked(items){if(items.some(r=>r.track.locked))throw Error('相关轨道已锁定，请先解锁后再整体编辑');}
   function prune(s){
-    const empty=s.tracks.filter(t=>t.type!=='world'&&!t.clips.length);
+    // Only prune track types whose empty-state semantics are known to this editor.
+    const prunable=['visualFilter','media','expression','animation','transform','camera','scene','visualEffect','post','ui','dialogue','audio'];
+    const empty=s.tracks.filter(t=>!t.clips.length&&prunable.includes(t.type));
     if(empty.length){
       const removed=new Set(empty);
       s.tracks=s.tracks.filter(t=>!removed.has(t));

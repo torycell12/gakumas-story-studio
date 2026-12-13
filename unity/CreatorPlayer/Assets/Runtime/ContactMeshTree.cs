@@ -53,6 +53,11 @@ internal sealed class ContactMeshTree
     {
         for(int i=0;i<points.Length;i++)points[i]=pose[source[i]];Bounds();
     }
+    internal void Refit(IList<Vector3> pose,Matrix4x4 toSpace)
+    {
+        for(int i=0;i<points.Length;i++)points[i]=toSpace.MultiplyPoint3x4(pose[source[i]]);
+        Bounds();
+    }
     void Bounds()
     {
         for(int i=allocated-1;i>=0;i--)

@@ -67,6 +67,38 @@ internal sealed class HairBodyContact
         public void Dispose()=>UnityEngine.Object.Destroy(baked);
     }
     readonly BodyContactSurface body;
+    MeshFilter face;
+    ContactMeshTree facialSkin;
+    readonly List<Vector3> faceVertices=new List<Vector3>();
+    bool faceReady;
+    internal void BindFace(MeshFilter displayedFace)
+    {
+        var mesh=displayedFace.sharedMesh;
+        var materials=displayedFace.GetComponent<MeshRenderer>().sharedMaterials;
+        var indices=new List<int>();
+        for(int i=0;i<Math.Min(mesh.subMeshCount,materials.Length);i++)
+        {
+            var material=materials[i];
+            if(material && (material.name=="m_fce" || material.name.StartsWith("m_fce (",StringComparison.Ordinal)))
+                indices.AddRange(mesh.GetTriangles(i));
+        }
+        if(indices.Count==0)return;
+        face=displayedFace;
+        mesh.GetVertices(faceVertices);
+        facialSkin=new ContactMeshTree(indices,faceVertices);
+    }
+    bool CrossesFace(int group,Vector3 shift)
+    {
+        if(facialSkin==null)return false;
+        if(!faceReady)
+        {
+            face.sharedMesh.GetVertices(faceVertices);
+            facialSkin.Refit(faceVertices,body.space.worldToLocalMatrix*face.transform.localToWorldMatrix);
+            faceReady=true;
+        }
+        foreach(var skin in skins)if(skin.Crosses(group,facialSkin,shift))return true;
+        return false;
+    }
     readonly Strand[] strands;
     readonly Skin[] skins;
     int revision=-1;
@@ -120,7 +152,19 @@ internal sealed class HairBodyContact
     Vector3 Clearance(int id,float dt,bool includeHands,out bool resolved)
     {
         resolved=true;
-        bool Blocked(Vector3 shift)=>Hits(id,shift,includeHands);
+        // A correction for clothing or hands must keep a clear strand outside
+        // the displayed face. Some roots intentionally sit inside the scalp.
+        bool? clearAtRest=null;
+        bool EntersFace(Vector3 shift)
+        {
+            if(shift.sqrMagnitude==0 || !CrossesFace(id,shift))return false;
+            if(!clearAtRest.HasValue)clearAtRest=!CrossesFace(id,Vector3.zero);
+            return clearAtRest.Value;
+        }
+        bool Blocked(Vector3 shift)
+        {
+            return Hits(id,shift,includeHands) || EntersFace(shift);
+        }
         var strand=strands[id];var prior=dt>0?strand.shift:Vector3.zero;float last=prior.magnitude;
         bool rawHit=Blocked(Vector3.zero);
         if(!rawHit)
@@ -178,13 +222,14 @@ internal sealed class HairBodyContact
             }
         }
         resolved=false;
-        return prior;
+        return EntersFace(prior)?Vector3.zero:prior;
     }
     public void SetDisplay(bool enabled,int frame,double clock)
     {
         if(!enabled){Invalidate();return;}
         if(frame>=0 && revision==frame)return;
         Restore();if(!Array.Exists(skins,s=>s.Visible) || !body.PrepareHair())return;
+        faceReady=false;
         foreach(var mesh in skins)mesh.Collect();
         bool continuous=lastTime>=0 && clock>lastTime && clock-lastTime<=.25;
         for(int i=0;i<strands.Length;i++)

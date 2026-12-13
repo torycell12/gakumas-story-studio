@@ -131,6 +131,18 @@ def resolve(root: Path, asset: dict, audio=False):
     file.relative_to(folder)
     return file, info
 
+def resolve_scene_image(root, state):
+    state.pop('sceneImageFile', None)
+    asset = state.pop('sceneImage', None)
+    if not str(state.get('sceneId', '')).startswith('2d-image-'):
+        return
+    if not isinstance(asset, dict) or state['sceneId'] != '2d-image-' + str(asset.get('id')) or asset.get('extension') not in IMAGES:
+        raise ValueError('2D 场景的图片素材引用无效')
+    file, info = resolve(root, asset)
+    if info['kind'] != 'image':
+        raise ValueError('2D 场景需要静态图片')
+    state['sceneImageFile'] = str(file)
+
 def resolve_draws(root, draws):
     if not isinstance(draws, list) or len(draws) > 32: raise ValueError('同时显示的画面层不能超过 32 层')
     result = []

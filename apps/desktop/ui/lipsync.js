@@ -103,11 +103,19 @@
     return Math.max(0,Math.min(1,((1-h)*a[1]+h*b[1]+span*u*(1-u)*((1-u)*a[3]-u*b[2]))/100));
   }
 
+  function hasTalkMotion(profile){
+    return profile.curves.some(({keys})=>keys.some((key,i)=>i>0&&(
+      key[1]!==keys[i-1][1] || keys[i-1][3]!==0 || key[2]!==0
+    )));
+  }
+
   function applyTalkCycle(active,layer,profiles,supports){
     const mouths=[...active].filter(([key,w])=>key.startsWith('b_mouth.')&&w>0);
     const total=mouths.reduce((sum,[,v])=>sum+v,0),gain=layer.weight;
     const add=(key,delta)=>active.set(key,(active.get(key)||0)+delta);
-    const neutralPulse=.45*(1-Math.cos(2*Math.PI*layer.cycleTime/(11/30)))/2;
+    const pulse=(1-Math.cos(2*Math.PI*layer.cycleTime/(11/30)))/2;
+    const neutralPulse=.45*pulse;
+    const canOpen=!supports||supports(layer.name);
     for(const [key,weight] of mouths){
       // Some base shapes have several authored profiles at different weights.
       let best=null;
@@ -115,17 +123,21 @@
         if(profile.trigger!==key||best&&Math.abs(best.weight-weight)<=Math.abs(profile.weight-weight))continue;
         if(!supports||profile.curves.every(c=>supports(c.shape)))best=profile;
       }
-      if(!best){
-        const hint=weight*gain*neutralPulse*.35/Math.max(1,total);
-        add(key,-hint);add(layer.name,hint);
+      const share=weight*gain/Math.max(1,total);
+      if(!best||!hasTalkMotion(best)){
+        if(!canOpen)continue;
+        // A held expression supplies the resting lips. Blend toward the
+        // actor's open mouth while voicing, then return to those same lips.
+        const opening=share*(best?pulse:neutralPulse*.35);
+        add(key,-opening);
+        if(key!==layer.name)add(layer.name,opening);
         continue;
       }
-      const share=weight*gain/Math.max(1,total);
       add(key,-share);
       for(const c of best.curves)add(c.shape,share*curveValue(c.keys,layer.cycleTime));
     }
     // A neutral mesh has no expression binding. Use a restrained default opening.
-    if(total<1)add(layer.name,(1-total)*gain*neutralPulse);
+    if(total<1&&canOpen)add(layer.name,(1-total)*gain*neutralPulse);
     for(const [key,value] of active)if(key.startsWith('b_mouth.'))active.set(key,Math.max(0,Math.min(1,value)));
   }
   function applyMouthLayers(active,lips,profiles=[],supports){

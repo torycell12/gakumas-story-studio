@@ -8,6 +8,7 @@ import subprocess
 import threading
 import time
 import uuid
+import visual_media
 
 
 class ShotCache:
@@ -86,7 +87,7 @@ class ShotCache:
                 return key
         return None
 
-    def sample(self, message):
+    def sample(self, message, library_root):
         session = message.get('session')
         if not isinstance(session, str) or len(session)>64 or not session:
             raise ValueError('拍摄缓存会话无效')
@@ -107,6 +108,7 @@ class ShotCache:
                 for state in states:
                     if self.closed.is_set():
                         raise RuntimeError('拍摄缓存已关闭')
+                    visual_media.resolve_scene_image(library_root, state)
                     key = uuid.uuid4().hex if capture else ''
                     request = dict(state, kind='state', id=1, token=self.token, mediaDraws=[], uiDraws=[],
                                    readShot='', writeShot=key, frameWidth=width, frameHeight=height)

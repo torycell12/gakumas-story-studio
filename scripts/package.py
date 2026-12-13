@@ -12,6 +12,8 @@ def main():
     if not (a.tools/'THIRD_PARTY_NOTICES.txt').is_file():raise SystemExit('Runtime tools require redistribution notices')
     if not (a.player/'creator-dedicated-effects-v2').is_file():raise SystemExit('Player lacks dedicated effects contract')
     if not (a.player/'creator-shot-cache-v1').is_file():raise SystemExit('Rebuild Player with shot caching and clip masks')
+    if not (a.player/'creator-dialogue-runs-v1').is_file():raise SystemExit('Rebuild Player with rich dialogue support')
+    if not (a.player/'creator-subtitle-fonts-v1').is_file():raise SystemExit('Rebuild Player with bundled subtitle fonts')
     if not (a.player/'creator-thought-filter-v1').is_file():raise SystemExit('Player lacks thought vignette filter')
     if not (a.player/'creator-antialiasing-v1').is_file():raise SystemExit('Player lacks MSAA / export supersampling; rebuild Player')
     if not (a.player/'creator-actor-contacts-v2').is_file():raise SystemExit('Player lacks face and garment contacts; rebuild Player')
@@ -25,6 +27,7 @@ def main():
     def ignore(directory,names):return [n for n in names if n in ['node_modules','tests','__pycache__'] or n.startswith('test_') or n.endswith('.pyc')]
     for folder in ['apps','services','resources/common','resources/voicevox','resources/editor-defaults','docs']:
         shutil.copytree(ROOT/folder,output/folder,ignore=ignore)
+    shutil.copytree(ROOT/'unity/CreatorPlayer/Assets/Resources/DialogueFonts',output/'resources/dialogue-fonts',ignore=shutil.ignore_patterns('*.meta'))
     for folder,source in [('runtime/python',a.python),('runtime/tools',a.tools),('runtime/player',a.player)]:
         exclude=shutil.ignore_patterns('*_DoNotShip') if folder=='runtime/player' else None
         shutil.copytree(source,output/folder,ignore=exclude)

@@ -11,6 +11,8 @@ const originalLoop=require('./original-loop');
 const layoutSchema=require('../ui/layout-schema');
 const animationLayers=require('../ui/animation-layers');
 const renderSettings=require('../ui/render-settings');
+const dialogueRuns=require('../ui/dialogue-runs');
+const {subtitleFonts}=require('../ui/clip-properties');
 const characterColors=require('../ui/character-colors');
 const FORMAT = 'gakumas-creator-project';
 const MAX_BYTES = 32 * 1024 * 1024;
@@ -24,6 +26,7 @@ function requireValid(ok, message) { if (!ok) throw new Error('工程格式无�
 
 function validate(doc) {
   requireValid(obj(doc) && doc.format === FORMAT && doc.version === 1 && obj(doc.state), '不支持的格式或版本');
+  if(doc.requiredFeatures!==undefined)requireValid(Array.isArray(doc.requiredFeatures)&&!doc.requiredFeatures.length,'需要新版 GSS 支持的功能');
   if(doc.uiLayout!==undefined) requireValid(layoutSchema.valid(doc.uiLayout), '界面布局');
   const s=doc.state;
   requireValid(s.version===1 && list(s.objects) && list(s.tracks) && list(s.assets) && list(s.dialogues), '缺少对象、轨道、素材或对话');
@@ -34,7 +37,7 @@ function validate(doc) {
   if(s.globalSettings?.exportSupersampling!==undefined)requireValid([1,2].includes(s.globalSettings.exportSupersampling),'导出超采样');
   requireValid(finite(s.current) && s.current>=0 && s.current<=duration && finite(s.fov), '播放时间或 FOV');
   if(s.projectId!==undefined) requireValid(typeof s.projectId==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(s.projectId), '工程标识');
-  if(s.sceneId!==undefined) requireValid(s.sceneId===null||(typeof s.sceneId==='string'&&/^(?:2d-env_2d_|3d-env_3d_)[A-Za-z0-9_-]{1,160}$/.test(s.sceneId))||['trainingroom','classroom','courtyard','dormitory','rooftop'].includes(s.sceneId), '场景素材');
+  if(s.sceneId!==undefined) requireValid(s.sceneId===null||(typeof s.sceneId==='string'&&(screenMedia.imageAssetId(s.sceneId)||/^(?:2d-env_2d_|3d-env_3d_)[A-Za-z0-9_-]{1,160}$/.test(s.sceneId)))||['trainingroom','classroom','courtyard','dormitory','rooftop'].includes(s.sceneId), '场景素材');
   if(s.globalSettings!==undefined) {
     const g=s.globalSettings;
     requireValid(obj(g)&&typeof g.outlineEnabled==='boolean'&&finite(g.outlineWidth)&&g.outlineWidth>=0&&g.outlineWidth<=0.3,'全局属性');
@@ -64,11 +67,15 @@ function validate(doc) {
   }
   requireValid(objectIds.has('scene'), '缺少场景容器');
   for(const o of s.objects) requireValid(o.parent===null||objectIds.has(o.parent), '对象父级不存在');
-  for(const a of s.assets) { if(a?.nameColor!==undefined||a?.nameColorEnd!==undefined)requireValid(a.type==='角色'&&characterColors.custom(a),'角色姓名条颜色'); if(a?.visual!==undefined)screenMedia.validateInfo(a.visual); requireValid(obj(a)&&text(a.id)&&!assetIds.has(a.id)&&text(a.type)&&text(a.source)&&text(a.alias), '素材'); if(a.scope!==undefined)requireValid(a.scope==='project'&&a.projectId===s.projectId&&/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(a.id)&&['.png','.jpg','.jpeg','.webp','.gif','.mp4','.mov','.webm','.mkv','.wav','.mp3','.ogg','.m4a'].includes(a.extension), '工程素材'); if(a.filmAudio!==undefined){const v=a.filmAudio;requireValid(a.extension==='.wav'&&['音乐','音效'].includes(a.type)&&obj(v)&&typeof v.catalogId==='string'&&/^(bank|unity):[0-9a-f]{64}$/.test(v.catalogId)&&typeof v.name==='string'&&v.name.length<=500&&typeof v.source==='string'&&v.source.length<=100&&(v.streamName===undefined||typeof v.streamName==='string'&&v.streamName.length<=500)&&(v.originalLoop===undefined||originalLoop.valid(v.originalLoop,true)),'本地音频来源');} if(a.voiceTiming!==undefined){const v=a.voiceTiming;requireValid(a.extension==='.wav'&&obj(v)&&finite(v.frameRate)&&v.frameRate>0&&v.frameRate<=1000&&Number.isSafeInteger(v.frameCount)&&v.frameCount>0&&v.frameCount<=1000000&&list(v.phonemes)&&v.phonemes.every((p,i,all)=>obj(p)&&typeof p.phoneme==='string'&&/^[A-Za-z]{1,10}$/.test(p.phoneme)&&Number.isSafeInteger(p.startFrame)&&Number.isSafeInteger(p.endFrame)&&p.startFrame>=0&&p.startFrame<p.endFrame&&p.endFrame<=v.frameCount&&(i===0||p.startFrame>=all[i-1].endFrame)),'语音音素时间');} assetIds.add(a.id); }
+  for(const a of s.assets) { if(a?.nameColor!==undefined||a?.nameColorEnd!==undefined)requireValid(a.type==='角色'&&characterColors.custom(a),'角色姓名条颜色'); if(a?.visual!==undefined)screenMedia.validateInfo(a.visual); requireValid(obj(a)&&text(a.id)&&!assetIds.has(a.id)&&text(a.type)&&text(a.source)&&text(a.alias), '素材'); if(a.scope!==undefined)requireValid(((a.scope==='project'&&a.projectId===s.projectId&&s.projectId!==undefined)||a.scope==='shared')&&/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(a.id)&&['.png','.jpg','.jpeg','.webp','.gif','.mp4','.mov','.webm','.mkv','.wav','.mp3','.ogg','.m4a'].includes(a.extension), '工程素材'); if(a.filmAudio!==undefined){const v=a.filmAudio;requireValid(a.extension==='.wav'&&['音乐','音效'].includes(a.type)&&obj(v)&&typeof v.catalogId==='string'&&/^(bank|unity):[0-9a-f]{64}$/.test(v.catalogId)&&typeof v.name==='string'&&v.name.length<=500&&typeof v.source==='string'&&v.source.length<=100&&(v.streamName===undefined||typeof v.streamName==='string'&&v.streamName.length<=500)&&(v.originalLoop===undefined||originalLoop.valid(v.originalLoop,true)),'本地音频来源');} if(a.voiceTiming!==undefined){const v=a.voiceTiming;requireValid(a.extension==='.wav'&&obj(v)&&finite(v.frameRate)&&v.frameRate>0&&v.frameRate<=1000&&Number.isSafeInteger(v.frameCount)&&v.frameCount>0&&v.frameCount<=1000000&&list(v.phonemes)&&v.phonemes.every((p,i,all)=>obj(p)&&typeof p.phoneme==='string'&&/^[A-Za-z]{1,10}$/.test(p.phoneme)&&Number.isSafeInteger(p.startFrame)&&Number.isSafeInteger(p.endFrame)&&p.startFrame>=0&&p.startFrame<p.endFrame&&p.endFrame<=v.frameCount&&(i===0||p.startFrame>=all[i-1].endFrame)),'语音音素时间');} assetIds.add(a.id); }
   for(const d of s.dialogues) {
     requireValid(obj(d)&&text(d.id)&&!dialogueIds.has(d.id)&&text(d.speaker)&&text(d.text)&&text(d.voice)&&typeof d.linked==='boolean', '对话');
     if(d.voiceSource!==undefined&&d.voiceSource!==null){const v=d.voiceSource;requireValid(obj(v)&&text(v.id)&&text(v.name)&&text(v.styleName)&&text(v.model)&&text(v.modelId)&&text(v.version)&&((v.provider==='voicevox'&&/^voicevox:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v.id)&&Number.isSafeInteger(v.styleId)&&v.styleId>=0)||(v.provider==='sovits'&&/^sovits:[a-z0-9_-]+$/i.test(v.id)&&text(v.styleId)&&v.styleId.length>0)),'合成音源');}
+    if(d.runs!==undefined)dialogueRuns.validate(d.runs,d.text);
+    if(d.partSettings!==undefined)requireValid(Array.isArray(d.partSettings)&&d.partSettings.length<=500&&d.partSettings.every(p=>obj(p)&&text(p.text)&&p.text.length<=500&&text(p.speaker)&&p.speaker.length<=100&&text(p.reading)&&p.reading.length<=1000&&finite(p.pause)&&p.pause>=0&&p.pause<=60&&text(p.target)&&(!p.assetId||text(p.assetId))&&(!p.reference||obj(p.reference)&&text(p.reference.id))),'分段配音设置');
+    if(d.tagDraft!==undefined)requireValid(typeof d.tagDraft==='string'&&d.tagDraft.length<=65536,'对白标签草稿');
     if(d.uiStyle!==undefined)requireValid(['box','subtitle','game'].includes(d.uiStyle),'对话 UI');
+    if(d.subtitleFont!==undefined)requireValid(typeof d.subtitleFont==='string'&&Object.hasOwn(subtitleFonts,d.subtitleFont),'字幕字体');
     if(d.nameColor!==undefined||d.nameColorEnd!==undefined)requireValid(typeof d.nameColor==='string'&&/^#[0-9a-f]{6}$/i.test(d.nameColor)&&typeof d.nameColorEnd==='string'&&/^#[0-9a-f]{6}$/i.test(d.nameColorEnd),'对白姓名条颜色');
     if(d.typewriter!==undefined)requireValid(typeof d.typewriter==='boolean','逐字显示');
     if(d.revealRate!==undefined)requireValid(finite(d.revealRate)&&d.revealRate>=1&&d.revealRate<=60,'逐字显示速度');
@@ -89,6 +96,7 @@ function validate(doc) {
     if(t.locked!==undefined) requireValid(typeof t.locked==='boolean', '轨道锁定');
     for(const c of t.clips) {
       requireValid(obj(c)&&text(c.id)&&!clipIds.has(c.id)&&text(c.name)&&finite(c.start)&&finite(c.len)&&c.start>=0&&c.len>0&&c.start+c.len<=3600.001, '片段'); clipIds.add(c.id);
+      if(c.partIndex!==undefined||c.partOffset!==undefined)requireValid(t.type==='audio'&&text(c.dialogue)&&dialogueIds.has(c.dialogue)&&Number.isSafeInteger(c.partIndex)&&c.partIndex>=0&&c.partIndex<500&&finite(c.partOffset)&&c.partOffset>=0&&c.partOffset<=3600&&assetIds.has(c.assetId),'分段音频引用');
       if(c.gaze!==undefined)requireValid(t.type==='animation'&&t.layerRole==='overlay'&&s.objects.some(o=>o.id===t.target&&o.type==='角色')&&require('../ui/gaze').valid(c.gaze),'视线片段');
       if(c.uiKind!==undefined)requireValid(t.type==='ui'&&(c.uiKind==='transition'&&text(c.assetId)||c.uiKind==='code')&&(c.targetSceneId===undefined||typeof c.targetSceneId==='string'&&c.targetSceneId.length<=160&&/^[a-zA-Z0-9_-]*$/.test(c.targetSceneId)),'UI 转场片段');
       if(c.uiKind==='code')require('../ui/code-ui').validate(c.codeUI);
@@ -167,4 +175,4 @@ async function writeNew(file,doc,assertWritable=async()=>{}){
  try{await fs.writeFile(temp,raw,{encoding:'utf8',flag:'wx'});await fs.link(temp,file);}finally{await fs.unlink(temp).catch(()=>{});}
  return hash(raw);
 }
-module.exports={FORMAT,validate,parse,read,write,writeNew};
+module.exports={FORMAT,validate,parse,serialize,assertSafeDestination,read,write,writeNew};
