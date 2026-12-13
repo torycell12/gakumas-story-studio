@@ -1,4 +1,6 @@
-# D3D11 / NVENC export prototype
+# D3D11 / NVENC & AMD AMF GPU export
+
+Local AMF extension (2026-12-13): `GssGpuExport.cpp` now detects the D3D11 DXGI adapter vendor and supports both NVIDIA NVENC (`nvEncodeAPI64.dll`) and AMD AMF (`amfrt64.dll`, H.264 High CQP 18, zero B-frames, Full-601 -> Studio-601 color conversion) without CPU pixel readback.
 
 Production integration (2026-11-17): normal native-composition exports now default
 to GPU with an eight-frame state queue; users can select compatibility PNG/x264.

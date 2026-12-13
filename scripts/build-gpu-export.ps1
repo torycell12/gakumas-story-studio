@@ -17,6 +17,6 @@ $env:LIB = (Join-Path $toolchain 'lib/x64') + ';' + (Join-Path $kits "Lib/$sdk/u
 New-Item -ItemType Directory -Path $outputPath | Out-Null
 Push-Location $outputPath
 try {
- & $compiler /nologo /std:c++17 /O2 /EHsc /MD /LD /W4 /utf-8 (Join-Path $nativeSource 'GssGpuExport.cpp') /link d3d11.lib dxgi.lib /OUT:GSSGpuExport.dll
+ & $compiler /nologo /std:c++17 /O2 /EHsc /MD /LD /W4 /utf-8 /I (Join-Path $nativeSource 'include') (Join-Path $nativeSource 'GssGpuExport.cpp') /link d3d11.lib dxgi.lib ole32.lib /OUT:GSSGpuExport.dll
  if ($LASTEXITCODE -ne 0) { throw 'Native GPU export build failed.' }
 } finally { Pop-Location }

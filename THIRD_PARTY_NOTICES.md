@@ -18,5 +18,6 @@
 | Noto Sans CJK SC Regular / Noto Serif CJK SC Regular | [Noto CJK](https://github.com/notofonts/noto-cjk) 的 Sans 2.004 和 Serif 2.003。SIL Open Font License 1.1，原字体及对应的许可证位于安装目录的 `resources/dialogue-fonts`。 |
 | 霞鹜文楷 Regular | [LXGW WenKai](https://github.com/lxgw/LxgwWenKai)。SIL Open Font License 1.1，版权声明和许可证与字体一同分发。 |
 | NVENC API 头文件 | `native/gpu-export/include/nvEncodeAPI.h` 来自 FFmpeg/nv-codec-headers 固定标签 n12.0.16.1；文件保留 NVIDIA 2010–2022 版权及 MIT 许可全文。GPU 验证插件运行时使用系统 NVIDIA 驱动，不分发驱动 |
+| AMD AMF API 头文件 | `native/gpu-export/include/amf/` 来自 [GPUOpen-LibrariesAndSDKs/AMF](https://github.com/GPUOpen-LibrariesAndSDKs/AMF) 固定标签 v1.5.3；保留 `LICENSE.txt`（MIT 许可全文）及各头文件版权声明。运行时仅按需加载系统 `amfrt64.dll`，不分发驱动 |
 
 对软件发布及声库使用条件的最终确认尚未完成。维护者在确定项目许可证和预设资源公开发布依据后更新 release-policy.json。
