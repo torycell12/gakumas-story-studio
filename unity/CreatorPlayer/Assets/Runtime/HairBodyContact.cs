@@ -125,7 +125,7 @@ internal sealed class HairBodyContact
                 chain.Add(b);var child=children[b].Count()==1?children[b].First():null;
                 if(!child)break;length+=Vector3.Distance(body.Point(b),body.Point(child));b=child;
             }
-            if(chain.Count<2 || length<.09f)continue;
+            if(chain.Count<2 || length<(root.name.Contains("Back")?.09f:.22f))continue;
             var joints=new List<Joint>();float distance=0,last=0;
             foreach(var b in chain)
             {
